@@ -182,7 +182,7 @@ def status():
         out[pid] = {'name': p['name'], 'signup': p['signup'], 'offer': p['offer'], 'extra': list(p.get('extra', ())),
                     'pkce': bool(p.get('pkce')), 'can_verify': bool(p.get('verify')), 'keys': keys,
                     'nokey': bool(p.get('nokey')), 'not_free': str(p.get('not_free') or ''),
-                    'privacy': str(p.get('privacy') or ''), 'terms': str(p.get('terms') or ''), 'unconfirmed': str(p.get('unconfirmed') or '')}
+                    'privacy': str(p.get('privacy') or ''), 'privacy_note': str(p.get('privacy_note') or ''), 'terms': str(p.get('terms') or ''), 'unconfirmed': str(p.get('unconfirmed') or '')}
     return out
 
 

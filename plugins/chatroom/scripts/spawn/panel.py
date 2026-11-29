@@ -54,6 +54,11 @@ def _quotas():
         return {}
 
 
+def _proof(m, r):
+    from spawn.catalog import catalog as c
+    return {**c.route_proof(m, r), 'basis': r.get('free_basis')}
+
+
 def _hosts(m, quotas):
     out = []
     for r in m.get('routes') or []:
@@ -62,7 +67,8 @@ def _hosts(m, quotas):
         q, ping = quotas.get(f"{r.get('adapter')}:{r.get('model_id')}") or {}, r.get('ping') or {}
         out.append({'adapter': r.get('adapter'), 'model_id': r.get('model_id'), 'ctx': r.get('ctx'), 'tools': r.get('tools'),
                     'ping_ms': ping.get('ms'), 'up': ping.get('ok'), 'quota': q.get('quota'), 'left': q.get('remaining_requests'),
-                    'limit': q.get('limit_requests'), 'reset_s': q.get('reset_s'), 'r429': q.get('recent_429'), 'down': bool(q.get('down'))})
+                    'limit': q.get('limit_requests'), 'reset_s': q.get('reset_s'), 'r429': q.get('recent_429'), 'down': bool(q.get('down')),
+                    'proof': _proof(m, r)})
     return out
 
 

@@ -15,7 +15,8 @@ free route uses it; nokey = the host answers without any key (keys.load() gives 
 minute, in flight, 'key' or 'model') for the limiter, daily / monthly / tpd = the published caps (requests, tokens);
 free_ids = a regex of the model ids that are free (also where the list has prices), free_max_out = free up to this price
 per 1M output tokens; privacy = what the host does with the prompts ('trains', 'logs', 'staff' or 'none'; '' = its pages do
-not say), shown in the setup card; terms = the page that says it; unconfirmed = what its pages do not say (shown in the setup card). A new host also needs its line in
+not say), shown in the setup card; privacy_note = the same in the host's own terms, when the four words are too short; terms =
+the page that says it; unconfirmed = what its pages do not say (shown in the setup card). A new host also needs its line in
 openai_compat.PROFILES (a test checks it)."""
 
 FREE = {
@@ -130,7 +131,7 @@ FREE = {
                  'unconfirmed': 'the address is read from its /v1/chat/completions line; it is a beta with one model'},
     'freeinference': {'name': 'FreeInference (Harvard)', 'base': 'https://freeinference.org/v1', 'signup': 'https://freeinference.org/',
                       'env': 'FREEINFERENCE_API_KEY', 'offer': 'quota not published, email only', 'all_free': True,
-                      'limits': (20, 1, 'key'), 'privacy': 'trains', 'terms': 'https://freeinference.org/terms',   # logs every prompt, may publish them anonymized
+                      'limits': (20, 1, 'key'), 'privacy': 'trains', 'privacy_note': 'logs every prompt and may publish them, anonymized', 'terms': 'https://freeinference.org/terms',   # logs every prompt, may publish them anonymized
                       'unconfirmed': 'the quota is not published ("without guarantee")'},
     'novita': {'name': 'Novita', 'base': 'https://api.novita.ai/openai/v1', 'signup': 'https://novita.ai/settings/key-management',
                'env': 'NOVITA_API_KEY', 'offer': '1 free model',
@@ -142,6 +143,31 @@ FREE = {
 ARTIFICIAL_ANALYSIS = {'name': 'Artificial Analysis', 'base': 'https://artificialanalysis.ai/api/v2', 'signup': 'https://artificialanalysis.ai/',
                        'env': 'ARTIFICIAL_ANALYSIS_API_KEY', 'offer': 'benchmarks, 100 requests a day', 'auth': 'x-api-key',
                        'verify': ('/data/llms/models', 'data', (401, 403))}
+
+# What the older hosts' own pages say about the prompts (29/11/2026, read on the page unless the note says otherwise); the
+# hosts not listed here are not checked yet, and the setup card says in one line that free hosts often keep what you send.
+PRIVACY = {
+    'gemini': {'privacy': 'staff', 'terms': 'https://aistudio.google.com/docs/terms',
+               'privacy_note': 'unpaid quota: Google improves its products with your prompts and people may read them (not in the EEA, UK or Switzerland, where the paid terms apply)'},
+    'groq': {'privacy': 'logs', 'terms': 'https://console.groq.com/docs/your-data',
+             'privacy_note': 'keeps nothing by default, but may log requests up to 30 days for errors or abuse; training on them is not stated',
+             'unconfirmed': 'its page does not say whether it trains on prompts'},
+    'cloudflare': {'privacy': 'none', 'terms': 'https://developers.cloudflare.com/workers-ai/platform/data-usage/',
+                   'privacy_note': 'says it does not train on your content and keeps nothing of a plain request'},
+    'ollama_cloud': {'privacy': 'none', 'terms': 'https://ollama.com/privacy',
+                     'privacy_note': 'says it does not train on your prompts and keeps them only for the request'},
+    'nvidia_nim': {'privacy': 'trains', 'terms': 'https://build.nvidia.com/',
+                   'privacy_note': 'the trial terms let NVIDIA use your content to improve its products, models included',
+                   'unconfirmed': 'read from third parties quoting section 3.3 of the trial terms, not from the terms page'},
+    'mistral': {'terms': 'https://help.mistral.ai/en/articles/455207-can-i-opt-out-of-my-input-or-output-data-being-used-for-training',
+                'unconfirmed': 'its pages disagree on whether the free plan trains on prompts; the opt-out is in the Admin Console'},
+    'cohere': {'terms': 'https://cohere.com/data-usage-policy',
+               'unconfirmed': 'trial keys fall under its general terms and the training default is not stated'},
+    'open_router': {'terms': 'https://openrouter.ai/docs/guides/privacy/logging',
+                    'unconfirmed': "each free model's provider has its own policy; an account setting decides whether providers that train are used"},
+}
+for _p, _v in PRIVACY.items():
+    FREE[_p].update(_v)
 
 ALL = {**FREE, 'artificial_analysis': ARTIFICIAL_ANALYSIS}
 

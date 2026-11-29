@@ -3298,7 +3298,7 @@ def coverage_line(cat, has_key):
     """the line before a big round: how many models and routes, the providers skipped for no key and those that failed to read"""
     from spawn.catalog import catalog
     from spawn.providers import catalog as providers
-    c = catalog.coverage(cat, list(providers.FREE), has_key)
+    c = catalog.coverage(cat, providers.free_hosts(), has_key)
     line = say('spawn.coverage.line', models=c['models'], routes=c['routes'], read=len(c['read']))
     if c['no_key']:
         line += say('spawn.coverage.no_key', n=len(c['no_key']), names=', '.join(c['no_key']))
