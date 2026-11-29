@@ -2441,6 +2441,8 @@
  "spawn.err.noOverride": "Spostare le linee non è ancora disponibile.",
  "spawn.account.plan": "{host}: il tuo piano non lo comprende, oppure è disattivato. Controlla il piano sul sito dell'host.",
  "spawn.consult.requests": "Richieste mandate agli host: {hosts} ({n} in tutto)",
+ "spawn.consult.left_try": "lasciato dopo {s} s, il consiglio era completo ({chars} caratteri salvati)",
+ "spawn.consult.left": "{n} modelli ancora al lavoro dopo {s} s: il consiglio ha le sue risposte, restano non finiti (quello che avevano detto e' salvato in .partial.md).",
  "spawn.consult.est.total_same": "  in tutto: modelli {models}, host {hosts}, richieste {lo}",
  "spawn.consult.est.total": "  in tutto: modelli {models}, host {hosts}, richieste da {lo} a {hi}",
  "spawn.consult.est.nocap": "senza tetto",
