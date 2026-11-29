@@ -364,6 +364,16 @@ if section('q7') and hasattr(errors, 'account_of'):
     for status, text, todo in cases:
         e = errors.classify(status, text)
         ok(f'Q7 {status} "{text[:48]}" is an account problem: {todo}', e.kind == 'account' and e.todo == todo and e.action == 'next_host', (e.kind, e.todo))
+    # LEAD #28: an ordinary 429 that mentions a plan, credits or an account tier is still a rate limit or a quota, not an account problem
+    for status, text, headers, kind in [
+            (429, 'Rate limit exceeded. Please retry in 20s, or upgrade to a paid plan', {'retry-after': '20'}, 'rate_limit'),
+            (429, 'Too many requests per minute. Upgrade to Pro to increase your limits.', None, 'rate_limit'),
+            (429, 'Your daily free credits are depleted. They reset tomorrow.', None, 'quota'),
+            (429, 'Rate limit reached for model: tokens per minute (TPM): Limit 6000, Used 5900. Please verify your account tier.', None, 'rate_limit'),
+            (429, 'Please upgrade to Pro to continue.', None, 'rate_limit')]:
+        e = errors.classify(status, text, headers)
+        ok(f'Q7 an ordinary {status} "{text[:44]}" stays {kind}, not an account problem', e.kind == kind and not e.todo, (e.kind, e.todo))
+    ok('Q7 a 403 "upgrade to Pro" is still a plan problem (only a 429 reads it as a rate)', errors.classify(403, 'Upgrade to Pro to use this model').todo == 'plan')
     ok('Q7 a 402 stays a payment, a plain 429 a rate limit, a 404 a missing model',
        errors.classify(402, 'Insufficient balance').kind == 'payment' and errors.classify(429, 'rate limit exceeded: 5 per minute').kind == 'rate_limit'
        and errors.classify(404, 'model foo not found').kind == 'not_found')

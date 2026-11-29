@@ -40,9 +40,13 @@ _ACCOUNT = (('privacy', re.compile(r'data[- ]policy|data[- ]collection|privacy s
             ('verify', re.compile(r'\bkyc\b|(?:verify|verification|verified)\b[^.\n]{0,40}(?:account|phone|identity|e-?mail|card|age)|'
                                   r'(?:account|phone|identity|e-?mail|card)[^.\n]{0,30}\bnot (?:been )?verified|complete (?:the )?verification', re.I)),
             ('plan', re.compile(r'\b(?:plan|account|subscription) (?:is|has been|was) (?:temporarily )?(?:disabled|suspended|banned|deactivated)\b|'
-                                r'due to abuse|requires? (?:an? )?(?:active )?(?:subscription|plan)|(?:upgrade|subscribe) to (?:a )?(?:pro|paid)', re.I)),
+                                r'due to abuse|requires? (?:an? )?(?:active )?(?:subscription|plan)', re.I)),
             ('balance', re.compile(r'insufficient[_ ](?:balance|credits?|funds)|out of credits|no (?:remaining )?credits|not been recharged|please recharge|'
                                    r'resource package|(?:balance|credits?)[^.\n]{0,20}(?:too low|exhausted|depleted)|余额不足', re.I)))
+# "upgrade to Pro" is a plan problem on a refusal (403) but only an advertisement on a 429 (a rate limit that sells a plan); and a
+# 429 that speaks of a pace (per minute, tokens, rate limit) is a rate, whatever else it says (LEAD's challenge on 1de383d)
+_UPGRADE = re.compile(r'(?:upgrade|subscribe) to (?:a )?(?:pro|paid)', re.I)
+_PACE = re.compile(r'rate[_ ]limit|too many requests|per[- ](?:minute|second|hour)|[tr]pm|(?:requests?|tokens?) per', re.I)
 # a route that wants money whatever the status (xKiro answers 403 for its premium models, Hugging Face 402): not a quota
 _PAID_TEXT = re.compile(r'pay-as-you-go|deposited balance|pre-?paid credits|purchase (?:pre-?paid )?credits|'
                         r'requires? (?:a )?(?:real )?(?:deposit|positive balance|paid plan)|not available (?:on|for) (?:the )?free', re.I)
@@ -119,8 +123,9 @@ def classify(status, body='', headers=None):
         kind = 'context'
     elif _PAID_TEXT.search(text):
         kind = 'payment'
-    elif status != 402 and account_of(text):
-        return ProviderError('account', status, wait, text, todo=account_of(text))
+    elif (status != 402 and not wait and not _DAILY.search(text) and not (status == 429 and _PACE.search(text))      # a wait, a day's end or a pace is a rate or a quota
+          and (todo := account_of(text, status))):
+        return ProviderError('account', status, wait, text, todo=todo)
     elif 'tool_use_failed' in text:                 # Groq: the model wrote a tool call it could not finish; asked again, it can
         kind = 'tool_json'
     elif status == 401:
@@ -150,9 +155,11 @@ def classify(status, body='', headers=None):
     return ProviderError(kind, status, wait, text)
 
 
-def account_of(text):
-    """the todo of an account problem in a host's answer ('balance', 'verify', 'github', 'privacy', 'plan'), or ''"""
-    return next((todo for todo, rx in _ACCOUNT if rx.search(text or '')), '')
+def account_of(text, status=None):
+    """the todo of an account problem in a host's answer ('balance', 'verify', 'github', 'privacy', 'plan'), or ''. Only the text is
+    read here: classify() decides, with the status, the wait and the pace, whether it is one"""
+    got = next((todo for todo, rx in _ACCOUNT if rx.search(text or '')), '')
+    return got or ('plan' if status != 429 and _UPGRADE.search(text or '') else '')
 
 
 def daily(err):
