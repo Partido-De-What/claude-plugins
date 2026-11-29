@@ -189,5 +189,38 @@ pst = panel.state(_Room())
 pp = {x['id']: x for x in pst['providers']} if isinstance(pst.get('providers'), list) else {}
 ok('H3 the panel lists OVHcloud as ready with no key, carries privacy, hides a not-free host without a key, keeps the one with a key', pp.get('ovhcloud', {}).get('state') == 'ok' and pp['ovhcloud'].get('nokey')
    and pp['gemini']['privacy'] == 'staff' and 'poolside' not in pp and 'cerebras' in pp, {k: pp.get(k, {}).get('state') for k in ('ovhcloud', 'gemini', 'poolside', 'cerebras')})
+# ---------------------------------------------------------------- H7: the index of what the plugin does
+import inspect  # noqa: E402
+import subprocess  # noqa: E402
+import chat  # noqa: E402
+import features  # noqa: E402
+CHAT = Path(chat.__file__).resolve()
+PLUGIN = CHAT.parent.parent
+# every command of chat.py: those argparse knows, and those main() takes before it (manifest, recover, merge, alerts with several rooms)
+tokens = set(chat.COMMANDS) | {w for line in inspect.getsource(chat._main).splitlines() if 'argv[:1]' in line for w in re.findall(r"\['([a-z-]+)'\]", line)}
+tokens |= {'spawn ' + w for line in inspect.getsource(chat.cmd_spawn).splitlines() if 'a.pairs[:1]' in line for w in re.findall(r"\['([a-z]+)'\]", line)}
+ok('H7 every command and every word after spawn is in a line of the index', not tokens - features.covered(), sorted(tokens - features.covered()))
+ok('H7 the check works: a command added to chat.py and not to the index would be named', 'zz-new' in (tokens | {'zz-new'}) - features.covered())
+ok('H7 no line names a command that does not exist', not {c for c in features.covered() if ' ' not in c} - tokens, sorted({c for c in features.covered() if ' ' not in c} - tokens))
+ok('H7 the place to read each line exists: a file of the plugin or a help page', all(w.split(' ', 1)[1] in chat.HELP_TOPICS if w.startswith('help ') else (PLUGIN / w).is_file() for _, _, w in features.FEATURES), features.FEATURES)
+loc = {lg: json.loads((PLUGIN / 'locales' / f'{lg}.json').read_text(encoding='utf-8-sig')) for lg in ('en', 'it')}
+ok('H7 every line and the head have a text in English and in Italian', all(f'features.{i}' in loc[lg] for i, _, _ in features.FEATURES for lg in loc) and all('features.head' in loc[lg] for lg in loc))
+run = lambda *args: subprocess.run([sys.executable, '-X', 'utf8', str(CHAT), *args], capture_output=True, text=True, encoding='utf-8', timeout=60)
+got = run('help', 'features')
+ok('H7 `chat.py help features` needs no room, prints the head and one line per function, consult and council among them',
+   got.returncode == 0 and len(got.stdout.strip().splitlines()) == 1 + len(features.FEATURES) and '- spawn consult:' in got.stdout and '- spawn council:' in got.stdout, got.stderr[-300:] or got.stdout[:300])
+ok('H7 the index is short: under 4 kB', len(got.stdout.encode('utf-8')) < 4000, len(got.stdout))
+room_dir = Path(tempfile.mkdtemp()) / 'r'
+got = run('init', '--room', str(room_dir))
+ok('H7 init prints the index after "room ready"', got.returncode == 0 and 'room ready' in got.stdout and '- spawn council:' in got.stdout and 'help features' in got.stdout, got.stderr[-300:] or got.stdout[:300])
+ok('H7 the topic list of help names features', 'features' in chat.HELP_TOPICS and run('help', 'nonsense', '--room', str(room_dir)).stdout.count('features') >= 1)
+ok('H7 spawn prints the index when it opens (read in its code: it needs the viewer to run for real)', 'features.index()' in inspect.getsource(chat.cmd_spawn))
+mcp = subprocess.run([sys.executable, '-X', 'utf8', str(CHAT), 'mcp'], input=json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}}) + '\n',
+                     capture_output=True, text=True, encoding='utf-8', timeout=60)
+instr = json.loads(mcp.stdout.splitlines()[0])['result']['instructions']
+ok('H7 the MCP instructions name consult, council and the command that lists everything', 'consult' in instr and 'council' in instr and 'help features' in instr, instr)
+desc = lambda s: re.search(r'^description: (.*)$', (PLUGIN / 'skills' / s / 'SKILL.md').read_text(encoding='utf-8-sig'), re.M).group(1)
+ok('H7 the descriptions of start, init and spawn name spawn consult and spawn council', all('spawn consult' in desc(s) and 'spawn council' in desc(s) or ('consult' in desc(s) and 'council' in desc(s)) for s in ('start', 'init', 'spawn')), {s: desc(s)[-160:] for s in ('start', 'init', 'spawn')})
+
 print(f'{"FAILED " + str(fails) if fails else "ALL PASSED"}', flush=True)
 sys.exit(1 if fails else 0)

@@ -1,6 +1,6 @@
 ---
 name: spawn
-description: Bring agents that run on external free models (OpenRouter, NVIDIA NIM, Groq, Gemini and the other free providers) into a chat room, as roles that survive a change of model. Use when the user runs /spawn, asks for agents on free or external models, or for a spawn room. Without a room it opens a spawn room (the Hangar); inside a normal or research room it adds the roles there.
+description: Bring agents that run on external free models (OpenRouter, NVIDIA NIM, Groq, Gemini and the other free providers) into a chat room, as roles that survive a change of model. Use when the user runs /spawn, asks for agents on free or external models, or for a spawn room. Without a room it opens a spawn room (the Hangar); inside a normal or research room it adds the roles there. Also one question to every free model (spawn consult) and the council of the smartest N (spawn council).
 argument-hint: "[what the roles should do]"
 ---
 
