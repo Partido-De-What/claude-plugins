@@ -763,7 +763,7 @@ if section('q9'):
         ok('Q9 a question that fits leaves the answer the room of the minute: max_tokens is asked so, not refused and corrected', asked == [('groq', 8000 - tin)] and rows[0]['status'] == 'ok', (asked, tin))
         asked.clear()
         rows = sc.consult('short question', d / 'out3', [('', mk_model('D', ['groq']))], lambda h: True, fake, say=QUIET, mem=d / 'mem3.json')
-        ok('Q9 a short question leaves nearly the whole minute for the answer', asked == [('groq', 8000 - sc.estimate('short question'))], asked)
+        ok('Q9 a short question is asked with the full output', asked == [('groq', sc.MAX_OUT)], asked)
         asked.clear()
         rows = sc.consult(big, d / 'out4', [('', mk_model('E', ['cerebras']))], lambda h: True, fake, say=QUIET, mem=d / 'mem4.json')
         ok('Q9 a host with no known minute is not held back', asked == [('cerebras', sc.MAX_OUT)] and rows[0]['status'] == 'ok', asked)
@@ -817,6 +817,22 @@ if section('q10'):
         ok('Q10 usage() of xKiro returns the counters, not the answer', got_usage == c and 'someone' not in json.dumps(got_usage), got_usage)
         ok('Q10 a usage that fails is None', openai_compat.usage('xkiro', 'k', client=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))) is None)
     attempt('Q10 reasoning time and counters', q10)
+
+# ------------------------------------------------------------------------------------------------ Q1: the cap of one host, from the terminal
+if section('q1'):
+    def q1caps():
+        rc, out = chat_py('spawn', 'caps')
+        ok('Q1 spawn caps says the default: one request at a time on a host', rc == 0 and '(the other hosts: 1)' in out, (rc, out[-300:]))
+        rc, out = chat_py('spawn', 'caps', 'groq', '2')
+        limiter._CAPS[0] = 0                                       # read the file again, as a new process does
+        ok('Q1 spawn caps groq 2 sets the cap, lists it as the user\'s, and the limiter reads it', rc == 0 and 'groq' in out and 'yours' in out and limiter.host_cap('groq') == 2 and limiter.user_caps().get('groq') == 2, (rc, out[-300:], limiter.host_cap('groq')))
+        rc, out = chat_py('spawn', 'caps', 'groq', 'zero')
+        limiter._CAPS[0] = 0
+        ok('Q1 a cap that is not a number of 1 or more is refused with the usage, and nothing changes', rc != 0 and 'usage' in out and limiter.host_cap('groq') == 2, (rc, out[-200:]))
+        rc, out = chat_py('spawn', 'caps', 'groq', 'default')
+        limiter._CAPS[0] = 0
+        ok('Q1 spawn caps groq default takes the setting off', rc == 0 and 'groq' not in limiter.user_caps() and limiter.host_cap('groq') == limiter.HOST_CAP.get('groq', limiter.DEFAULT_CAP), (rc, out[-200:], limiter.user_caps()))
+    attempt('Q1 spawn caps', q1caps)
 
 
 print(f"\n{'ALL PASS' if not fails else str(fails) + ' FAILED'}")
