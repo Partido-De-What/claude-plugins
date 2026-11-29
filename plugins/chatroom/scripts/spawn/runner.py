@@ -30,6 +30,7 @@ from collections import deque
 from pathlib import Path
 
 from spawn import errors
+from spawn.consult import RATE_SWITCH, STALL     # S4 C2, only for a role that has another host: a silent stream and a long wait are left
 
 ATTEMPTS_WITH_ALTERNATIVE = 3
 CTX_SHARE, DEFAULT_CTX, MAX_TOKENS, WAIT, BRAKE, JOIN_READ, TURN = 0.8, 32768, 4096, 540, 30, 30, 2000   # TURN: what a turn adds to the input, roughly
@@ -38,7 +39,6 @@ REASONING_TOKENS = 12000     # a model that reasons spends max_tokens on it firs
 HOST_INPUT = {'nvidia_nim': 25000}
 LOOP_WINDOW, LOOP_REPEAT, WAITED = 10, 5, 5   # S6: one call seen more than 5 times in the last 10 is a loop; a call that took 5 s or more was a wait, not a burn of the quota
 MAX_HANDOVERS = 3       # S9: handovers in a row with no step that worked between them, then the role stops
-STALL, RATE_SWITCH = (180.0, 300.0), 10.0     # S4 C2, only for a role that has another host: no byte for 180 s or only keep-alives for 300 s, a host that asks more than 10 s of waiting: the host is left
 TAIL_TOKENS, TOOL_CUT = 20000, 1000    # S9: the tail a handover is written from (pi keeps about 20000), and what a tool answer keeps when the host said even that is too much
 NAME =re.compile(r'[A-Z][A-Z0-9_]{1,19}\Z')
 STATES = ('service', 'switch', 'notokens', 'stopped')
@@ -117,9 +117,8 @@ def roles(room):
 
 
 def _write(path, data):
-    tmp = path.with_name(f'{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
-    os.replace(tmp, path)
+    import chat     # write_atomic tries again: Windows refuses the swap while another process has the file open
+    chat.write_atomic(path, json.dumps(data, ensure_ascii=False))
 
 
 def update(room, name, **changes):

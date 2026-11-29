@@ -4,7 +4,7 @@ S8 the context is measured from the tokens the host declared; S9/D8 a handover t
 ceiling of handovers in a row; S4 a stalled stream changes host; C2 a long wait is not waited when another host is free.
 Each check builds its own room in a temporary config dir. Nothing waits a fixed time: a check waits for the role's state, and the
 only timers are guards that fail a check that would otherwise hang.
-Run: python -X utf8 smoke_137_r.py [section ...]    (sections: s3 s6 s8 s9 s4 c2; none = all)
+Run: python -X utf8 smoke_137_r.py [section ...]    (sections: w s3 s6 s8 s9 s4 c2; none = all)
 SMOKE_SCRIPTS=DIR runs it against another copy of the scripts (the 1.3.6 one, to see the checks of the defects fail first)."""
 import copy
 import json
@@ -121,6 +121,24 @@ def with_tool(fn):
 
 
 # ------------------------------------------------------------------------------------------------ S3 / D3: a refused request
+if section('w'):
+    def w():
+        # Windows refuses the swap while another process has the file open: the write tries again, the role does not die
+        path, real, tries = Path(CFG) / 'held.json', os.replace, []
+
+        def held(a, b):
+            tries.append(1)
+            if len(tries) < 3:
+                raise PermissionError(5, 'held')
+            return real(a, b)
+        os.replace = held
+        try:
+            runner._write(path, {'a': 1})
+        finally:
+            os.replace = real
+        ok('W a role file held open for a moment is written at a later try', json.loads(path.read_text(encoding='utf-8')) == {'a': 1}, len(tries))
+    attempt('W the check ran', w)
+
 if section('s3'):
     REFUSED = 'messages.3: tool message without a call is invalid'
 
