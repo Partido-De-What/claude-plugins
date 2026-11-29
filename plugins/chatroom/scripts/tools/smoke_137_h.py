@@ -222,5 +222,121 @@ ok('H7 the MCP instructions name consult, council and the command that lists eve
 desc = lambda s: re.search(r'^description: (.*)$', (PLUGIN / 'skills' / s / 'SKILL.md').read_text(encoding='utf-8-sig'), re.M).group(1)
 ok('H7 the descriptions of start, init and spawn name spawn consult and spawn council', all('spawn consult' in desc(s) and 'spawn council' in desc(s) or ('consult' in desc(s) and 'council' in desc(s)) for s in ('start', 'init', 'spawn')), {s: desc(s)[-160:] for s in ('start', 'init', 'spawn')})
 
+# ---------------------------------------------------------------- H4, H8: the official-CLI arm of consult and council
+from spawn import cli_arm  # noqa: E402
+fake_which = lambda have: (lambda exe: f'/bin/{exe}' if exe in have else None)
+every = {e for c in cli_arm.TABLE.values() for e in c['exe']}
+Q = 'a b "c" %d%\nline'
+ok('H4 no CLI of the table has a flag that approves tools by itself', all(not cli_arm.FORBIDDEN & set(c['args']('the question')) for c in cli_arm.TABLE.values()),
+   {n: sorted(cli_arm.FORBIDDEN & set(c['args']('q'))) for n, c in cli_arm.TABLE.items()})
+ok('H4 the question is one argument of its own, whole', all(Q in c['args'](Q) for c in cli_arm.TABLE.values()))
+ok('H8 kiro and cursor are off by default, the others on', {n for n, c in cli_arm.TABLE.items() if c.get('off')} == {'kiro', 'cursor'})
+ok('H4 the CLIs with no safe run are named with a reason in both languages', set(cli_arm.EXCLUDED) == {'opencode', 'cline', 'hermes'} and not set(cli_arm.EXCLUDED) & set(cli_arm.TABLE)
+   and all(f'cli.why.{n}' in loc[lg] for n in cli_arm.EXCLUDED for lg in loc))
+ok('H8 the commands are the ones their docs show: kiro-cli chat --no-interactive, cursor agent -p --mode ask',
+   cli_arm.TABLE['kiro']['args']('q') == ['chat', '--no-interactive', 'q'] and cli_arm.TABLE['cursor']['args']('q')[:1] == ['-p'] and '--mode' in cli_arm.TABLE['cursor']['args']('q'))
+names, notes = cli_arm.pick('all', fake_which(every))
+ok('H8 `all` never includes kiro or cursor, even installed', names == ['copilot', 'kilo', 'pi', 'codebuddy', 'qoder'] and not notes, (names, notes))
+names, notes = cli_arm.pick('kiro,cursor,copilot', fake_which(every))
+ok('H8 named, kiro and cursor are asked', names == ['kiro', 'cursor', 'copilot'], names)
+names, notes = cli_arm.pick('copilot,kilo', fake_which({'kilo'}))
+ok('H4 a CLI that is not installed is left out and said, nothing is installed', names == ['kilo'] and len(notes) == 1 and 'copilot' in notes[0] and 'installs nothing' in notes[0], (names, notes))
+names, notes = cli_arm.pick('all', fake_which(set()))
+ok('H4 no CLI at all: nothing to ask, said', names == [] and any('no CLI' in n for n in notes), notes)
+names, notes = cli_arm.pick('opencode,pi', fake_which(every))
+ok('H4 a CLI without a safe run is left out with its reason when named', names == ['pi'] and 'opencode' in notes[0] and 'approves by itself' in notes[0], (names, notes))
+try:
+    cli_arm.pick('copilot,nonsense', fake_which(every))
+    ok('H4 an unknown name is an error that lists the known ones', False)
+except ValueError as exc:
+    ok('H4 an unknown name is an error that lists the known ones', 'nonsense' in str(exc) and 'copilot' in str(exc) and 'kiro' in str(exc), str(exc))
+
+# a recording runner: what the CLI would have been started with and where
+seen = []
+long_text = 'An answer with enough words to count as one. ' * 12
+
+
+def runner_of(code=0, out=long_text, err=''):
+    def run_(argv, cwd, timeout):
+        seen.append(dict(argv=argv, cwd=cwd, empty=not os.listdir(cwd), timeout=timeout))
+        return code, out, err
+    return run_
+
+
+have = fake_which(every)
+o = BASE / 'cli-out'
+row = cli_arm.ask('copilot', 'What is 2+2?', o, runner=runner_of(), which=have)
+ok('H4 an answer is saved as cli-NAME.md with its header, the row says so', row['status'] == 'ok' and row['file'] == 'cli-copilot.md' and (o / 'cli-copilot.md').read_text(encoding='utf-8').startswith('# cli:copilot'), row)
+ok('H4 it runs in an empty temp folder that is gone afterwards, not in the working folder',
+   seen[-1]['empty'] and Path(seen[-1]['cwd']).resolve() != Path.cwd().resolve() and not Path(seen[-1]['cwd']).exists() and Path(seen[-1]['cwd']).name.startswith('cli-arm-copilot'), seen[-1])
+ok('H4 what it is started with: the question and the deny flags, no auto-approve flag', 'What is 2+2?' in seen[-1]['argv'] and '--deny-tool=shell' in seen[-1]['argv'] and not cli_arm.FORBIDDEN & set(seen[-1]['argv']), seen[-1]['argv'])
+row = cli_arm.ask('pi', '-y please', o, runner=runner_of(), which=have)
+ok('H4 a question that begins with a dash is never read as an option', row['status'] == 'ok' and '-y please' not in seen[-1]['argv'] and any('-y please' in a and not a.startswith('-') for a in seen[-1]['argv']), seen[-1]['argv'])
+n_seen = len(seen)
+row = cli_arm.ask('kilo', 'x' * (cli_arm.MAX_ARG + 1), o, runner=runner_of(), which=have)
+ok('H4 a question too long for an argument is refused, the CLI is not started', row['status'] == 'failed' and row['tries'][0]['kind'] == 'too_long' and len(seen) == n_seen, row)
+row = cli_arm.ask('kilo', 'q', o, runner=runner_of(1, '', 'Error: not logged in. Run kilo auth login'), which=have)
+ok('H4 a CLI that is not logged in says so, with who to log in with', row['status'] == 'failed' and row['tries'][0]['kind'] == 'login' and 'kilo' in row['tries'][0]['detail'], row)
+row = cli_arm.ask('kilo', 'q', o, runner=runner_of(0, 'OK'), which=have)
+ok('H4 a short answer is not an answer', row['status'] == 'failed' and row['tries'][0]['kind'] == 'short', row)
+row = cli_arm.ask('kilo', 'q', o, runner=runner_of(2, '', 'permission request rejected'), which=have)
+ok('H4 a rejected permission (a non-zero exit) is a failure with its text, not an answer', row['status'] == 'failed' and row['tries'][0]['kind'] == 'exit' and 'rejected' in row['tries'][0]['detail'], row)
+
+
+def timed_out(argv, cwd, timeout):
+    raise subprocess.TimeoutExpired(argv, timeout)
+
+
+row = cli_arm.ask('kilo', 'q', o, runner=timed_out, which=have, timeout=3)
+ok('H4 a CLI that does not answer in time is given up', row['status'] == 'failed' and row['tries'][0]['kind'] == 'timeout', row)
+row = cli_arm.ask('copilot', 'q', o, runner=runner_of(), which=fake_which(set()))
+ok('H4 asked but not installed: a failed row, no run', row['status'] == 'failed' and row['tries'][0]['kind'] == 'missing', row)
+
+# the first-use warning of kiro and cursor
+warned, lines = BASE / 'warned.txt', []
+cli_arm.run(['kiro'], 'q', o, say=lines.append, runner=runner_of(), which=have, warned=warned)
+ok('H8 the first time kiro is asked, the warning from its FAQ comes first and the row after', len(lines) == 2 and 'kiro.dev/faq' in lines[0] and lines[1].startswith('cli:kiro'), lines)
+lines.clear()
+cli_arm.run(['kiro', 'cursor'], 'q', o, say=lines.append, runner=runner_of(), which=have, warned=warned)
+ok('H8 it is said once: kiro does not warn again, cursor warns its first time', sum('Said once' in x for x in lines) == 1 and lines[1].startswith('Cursor'), lines)
+lines.clear()
+cli_arm.run(['copilot'], 'q', o, say=lines.append, runner=runner_of(), which=have, warned=warned)
+ok('H8 the on-by-default CLIs never warn', len(lines) == 1 and lines[0].startswith('cli:copilot'), lines)
+ok('H8 the warnings exist in English and Italian and name the page they come from', all(f'cli.warn.{n}' in loc[lg] for n in ('kiro', 'cursor') for lg in loc) and 'kiro.dev/faq' in loc['it']['cli.warn.kiro'])
+
+# a fake executable, really started: where it ran, with what, and the shim of a Node CLI on Windows
+fake = BASE / 'fakebin'
+fake.mkdir()
+(fake / 'fake.py').write_text("import json, os, sys\nopen(os.environ['FAKE_LOG'], 'w').write(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), files=os.listdir('.'), color=os.environ.get('NO_COLOR'))))\nprint('A real answer, long enough to be kept. ' * 12)\n", encoding='utf-8')
+if sys.platform == 'win32':
+    (fake / 'copilot.cmd').write_bytes(f'@echo off\r\n"{sys.executable}" "%~dp0fake.py" %*\r\n'.encode())
+else:
+    (fake / 'copilot').write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}/fake.py" "$@"\n')
+    (fake / 'copilot').chmod(0o755)
+os.environ['FAKE_LOG'] = str(BASE / 'fake.json')
+exe = str(next(fake.glob('copilot*')))
+row = cli_arm.ask('copilot', 'Reply with OK in a few words', BASE / 'cli-real', which=lambda e: exe if e == 'copilot' else None)
+got = json.loads((BASE / 'fake.json').read_text(encoding='utf-8')) if (BASE / 'fake.json').is_file() else {}
+ok('H4 a real process: answered, started in an empty temp folder, with the question and the deny flags, colors off',
+   row['status'] == 'ok' and got.get('files') == [] and Path(got['cwd']).name.startswith('cli-arm-copilot') and got['argv'][:2] == ['-p', 'Reply with OK in a few words']
+   and '--available-tools=' in got['argv'] and got.get('color') == '1', (row, got))
+if sys.platform == 'win32':
+    import shutil
+    row = cli_arm.ask('copilot', 'say "hi" & more', BASE / 'cli-real', which=lambda e: exe if e == 'copilot' else None)
+    ok('H4 a .cmd file that is not a Node shim and a question cmd.exe would read: left out, not run', row['status'] == 'failed' and row['tries'][0]['kind'] == 'unsafe_arg', row)
+    node = shutil.which('node')
+    shim = fake / 'node-cli.cmd'
+    shim.write_bytes(b'@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@x\\cli\\loader.js" %*\r\n')
+    argv = cli_arm.argv_of(shim, ['-p', 'a "b" & %c%\nd'])
+    ok('H4 the npm shim of a Node CLI is skipped: node runs the script, the question reaches it as one argument',
+       node is None or (argv[0] == node and argv[1].endswith('node_modules\\@x\\cli\\loader.js') and argv[2:] == ['-p', 'a "b" & %c%\nd']), argv)
+    real = shutil.which('copilot')
+    if real and node:
+        got = subprocess.run(cli_arm.argv_of(real, ['--version']), capture_output=True, text=True, timeout=60)
+        ok('H4 the real Copilot shim on this computer runs through node, no request made (--version)', got.returncode == 0 and re.search(r'\d+\.\d+', got.stdout), got.stdout[:100] or got.stderr[:200])
+src = inspect.getsource(chat.cmd_spawn)
+ok('H4 the consult and council branch of chat.py takes --cli, validates it and runs the arm beside the free models',
+   "'--cli'" in CHAT.read_text(encoding='utf-8') and 'cli_arm.pick(a.cli)' in src and 'cli_arm.run(' in src)
+
 print(f'{"FAILED " + str(fails) if fails else "ALL PASSED"}', flush=True)
 sys.exit(1 if fails else 0)

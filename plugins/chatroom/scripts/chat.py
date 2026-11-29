@@ -3372,17 +3372,28 @@ def cmd_spawn(room, a):
             for i, (_, m) in enumerate(picked):
                 print(i + 1, m['canonical'], m.get('ctx', ''), [r['adapter'] for r in sc._routes(m, has_key)])
             return
-        arm = None
+        import threading
+        arms = []
         if a.claude:                                  # M11: the same question to Claude with web search, beside the free models
-            import threading
-            arm = threading.Thread(target=lambda: print(sc.claude_arm(sc.COUNCIL.format(n=a.n or 10, question=prompt) if council else prompt, out, a.claude)))
+            arms.append(threading.Thread(target=lambda: print(sc.claude_arm(sent, out, a.claude))))
+        if a.cli:                                     # H4: and to the official CLIs installed here, tools off, in an empty temp folder
+            from spawn import cli_arm
+            try:
+                names, notes = cli_arm.pick(a.cli)
+            except ValueError as exc:
+                sys.exit(str(exc))
+            for note in notes:
+                print(note)
+            if names:
+                arms.append(threading.Thread(target=lambda: cli_arm.run(names, sent, out)))
+        for arm in arms:
             arm.start()
         kw = dict(deadline=a.deadline, web=a.web, max_tokens=a.max_tokens, retry_dead=a.retry_dead, limiter=LIMITER)
         if council:
             sc.council(prompt, out, picked, has_key, complete, n=a.n or 10, **kw)
         else:
             sc.consult(prompt, out, picked, has_key, complete, retry_failed=a.retry_failed, **kw)
-        if arm:
+        for arm in arms:
             arm.join()
         return
     if a.pairs[:1] == ['refresh']:                    # D8: spawn refresh: the catalog from the terminal, one line per provider as it goes
@@ -6935,6 +6946,7 @@ def _main():
     p.add_argument('--deadline', type=int, help='spawn consult/council: seconds for one route (none by default)')
     p.add_argument('--max-tokens', type=int, help='spawn consult/council: output asked (by default the most the host takes)')
     p.add_argument('--claude', help='spawn consult/council: ask the same of claude -p with web search, with this full model id')
+    p.add_argument('--cli', help='spawn consult/council: ask the same of the installed official CLIs, tools off: NAMES (copilot,kilo,pi,codebuddy,qoder; kiro and cursor only when named) or all')
     p.add_argument('--n', type=int, help='spawn council: how many models must answer (10 by default)')
     p.add_argument('--clear', nargs='?', const='', help='spawn blocks: take the limiter blocks off (of one host, or all)')
     p.add_argument('--common', action='store_true',

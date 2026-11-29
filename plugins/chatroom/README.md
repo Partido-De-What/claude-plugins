@@ -135,7 +135,7 @@ your Windows user (DPAPI) outside the room and never appear in the chat, the log
 - **One question to many models.** `chat.py spawn consult PROMPT.md OUT_DIR` asks every free model at once, with no budget of
   its own: the most output the host takes, no deadline unless you give one, an hour of patience for a model that thinks.
   `--web` lets them search the web and arXiv and read pages, `--attach` adds files, `--per-host 5 --stealth --new-since DATE`
-  picks like I do by hand, `--claude MODEL` asks `claude -p` too. A truncated or empty answer is never saved as an answer,
+  picks like I do by hand, `--claude MODEL` asks `claude -p` too, and `--cli copilot,kilo` (or `--cli all`) asks the official coding CLIs that are already installed and logged in on this computer (copilot, kilo, pi, codebuddy, qoder; kiro and cursor only when named, with a warning the first time), each in an empty temp folder with its tools off and without any flag that approves tools by itself; the plugin installs none. A truncated or empty answer is never saved as an answer,
   every route that fell says why (quota until when, not free, too big, deadline, gateway), and the same command again asks
   only the models still without an answer. `spawn blocks` shows what the limiter keeps out, `--clear` takes it off.
 - **The model council.** `chat.py spawn council "your situation"` asks the 10 smartest free models (`--n` for another
