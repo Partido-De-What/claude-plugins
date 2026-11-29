@@ -120,7 +120,7 @@ def complete(provider, model, messages, *, tools=None, key=None, stop=None, limi
                                tokens=tokens if tokens and msgs is messages else openai_compat.estimate_tokens(msgs, t) + room,
                                attempts=attempts, budget=budget, on_turn=turn if on_turn else None)
             except errors.ProviderError as e:
-                if e.kind not in ('quota', 'payment') or not spare:
+                if e.kind not in ('quota', 'payment', 'account') or not spare:      # account: this key's balance, plan or link; the second key is another account
                     raise
                 nxt = spare.pop(0)                    # the second key of the provider, before the host is called out of quota
                 key, kw['extra'] = nxt['key'], nxt['extra'] or kw.get('extra')

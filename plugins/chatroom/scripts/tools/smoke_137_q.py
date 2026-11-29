@@ -383,6 +383,22 @@ if section('q7') and hasattr(errors, 'account_of'):
     until = max(u for *_, u in lim.blocks())
     ok('Q7 and it is not remembered for long: minutes, never until midnight', 0 < until - time.time() <= limiter.OUT_SHORT + 5, until - time.time())
     ok('Q7 what to do is said by the error itself', 'zai_api' in errors.classify(429, 'Insufficient balance').hint('zai_api'))
+    # the second key of the host is another account: an account problem of the first moves to it, in one complete()
+    from spawn import keys as keystore
+    from spawn.providers import openai_compat, recovery
+    used, real_chat, real_load = [], openai_compat.chat, keystore.load_all
+
+    def two_keys_chat(provider, model, msgs, tools=None, key=None, **kw):
+        used.append(key)
+        if key == 'fake-a':
+            raise errors.classify(429, 'Insufficient balance or no resource package. Please recharge.')
+        return {'message': {'role': 'assistant', 'content': 'OK'}, 'text': 'OK', 'reasoning': '', 'tool_calls': [], 'finish': 'stop', 'usage': {}}
+    openai_compat.chat, keystore.load_all = two_keys_chat, lambda p: [{'key': 'fake-a', 'extra': None}, {'key': 'fake-b', 'extra': None}]
+    try:
+        got = recovery.complete('zai_api', 'glm', [{'role': 'user', 'content': 'hi'}], limiter=limiter.Limiter(), max_tokens=16)
+        ok('Q7 an account problem of one key moves to the host\'s second key', got['text'] == 'OK' and used == ['fake-a', 'fake-b'], used)
+    finally:
+        openai_compat.chat, keystore.load_all = real_chat, real_load
 
 
 print(f"\n{'ALL PASS' if not fails else str(fails) + ' FAILED'}")
