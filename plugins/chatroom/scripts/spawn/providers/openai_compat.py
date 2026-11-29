@@ -16,11 +16,14 @@ usage option, or (Groq) with the output budget cut to its tokens-per-minute allo
 list_models() returns the provider's models as plain dicts, with free when the provider says so."""
 import copy
 import json
+import queue
 import re
+import threading
+import time
 
 import httpx
 
-from spawn import errors
+from spawn import errors, lessons
 from spawn.providers import catalog
 
 ATTRIBUTION = {'HTTP-Referer': 'https://github.com/ArtyomITA/claude-plugins', 'X-OpenRouter-Title': 'Chatroom (ArtyomITA)'}
@@ -213,6 +216,26 @@ def correct(body, status, text, used):
     return None
 
 
+LEARN = ('usage', 'history', 'reasoning', 'cap')         # S1: the corrections worth keeping (the tpm one depends on the question)
+
+
+def apply_lessons(body, learnt):
+    """S1: body as the host took it last time: the corrections it taught, made before the request instead of after its refusal"""
+    if learnt.get('usage'):
+        body = {k: v for k, v in body.items() if k != 'stream_options'}
+    if learnt.get('history'):
+        body = copy.deepcopy(body)
+        for m in body['messages']:
+            for f in HISTORY_REASONING:
+                m.pop(f, None)
+    if learnt.get('reasoning'):
+        body = {k: v for k, v in body.items() if k not in REASONING_FIELDS}
+    mt = 'max_completion_tokens' if 'max_completion_tokens' in body else 'max_tokens'
+    if isinstance(learnt.get('cap'), int) and isinstance(body.get(mt), int) and body[mt] > learnt['cap']:
+        body = {**body, mt: learnt['cap']}
+    return body
+
+
 # ------------------------------------------------------------------ the answer
 def merge_detail(details, slots, d):
     """one streamed reasoning_details item into the list: same (index or id, type) means the same item, whose text
@@ -241,6 +264,11 @@ class Answer:
         self.origin = origin
         self.text, self.reasoning, self.details, self.slots = [], [], [], {}
         self.calls, self.finish, self.usage, self.on_delta, self.reasoning_field = {}, None, {}, on_delta, None
+        self.done = False                           # the stream said [DONE]: its own end, whatever it left out
+
+    def size(self):
+        """how much real content has come (text, thought, a call's name or arguments): what C1 calls progress; a keep-alive or an empty chunk adds none"""
+        return len(self.text) + len(self.reasoning) + len(self.details) + sum(len(c['args']) + bool(c['name']) for c in self.calls.values())
 
     def feed(self, chunk):
         if isinstance(chunk.get('error'), (dict, str)):
@@ -339,7 +367,40 @@ def split_thoughts(text):
     return (THOUGHT.sub('', text).strip(), '\n'.join(found)) if found else (text, '')
 
 
-def _stream(client, url, hdrs, body, answer, seen=None, stop=None):
+def _lines(r, stall, tick):
+    """the lines of a stream. With stall (C1) they are read in a thread and handed over here with a None whenever `tick` seconds pass with
+    none, so that the silence can be measured and a stop heard; without, as httpx gives them (only its read timeout ends a silent stream)"""
+    if not stall:
+        yield from r.iter_lines()
+        return
+    box, end = queue.Queue(), object()
+
+    def pump():
+        try:
+            for line in r.iter_lines():
+                box.put(line)
+        except BaseException as exc:  # noqa: BLE001  what stopped the reading goes to who waits for the lines
+            box.put(exc)
+        box.put(end)
+    threading.Thread(target=pump, daemon=True).start()
+    while True:
+        try:
+            item = box.get(timeout=tick)
+        except queue.Empty:
+            yield None
+            continue
+        if item is end:
+            return
+        if isinstance(item, BaseException):
+            raise item
+        yield item
+
+
+def _stream(client, url, hdrs, body, answer, seen=None, stop=None, stall=None):
+    """one request, its answer fed into `answer`. stall (C1): (first, quiet) in seconds, only for a caller that has another route to
+    go to: a stream that sends no byte at all for `first` seconds, or nothing but keep-alives and empty chunks (no text, no thought, no
+    call) for `quiet`, is left (ProviderError 'stall', with what had come as .partial). Without it a silent route is waited for as long as
+    the read timeout says"""
     with client.stream('POST', url, headers=hdrs, json=body) as r:
         if seen:
             seen(r.headers)                        # the provider's x-ratelimit-* windows, a refusal's too
@@ -348,29 +409,52 @@ def _stream(client, url, hdrs, body, answer, seen=None, stop=None):
         if 'json' in r.headers.get('content-type', '') and 'event-stream' not in r.headers.get('content-type', ''):
             answer.feed(json.loads(r.read()))      # a provider that ignored stream=true
             return
-        for line in r.iter_lines():
+        first, quiet = stall or (None, None)
+        last = moved = time.monotonic()            # last: any byte; moved: real content
+        grown = 0
+        for line in _lines(r, stall, max(0.01, min(1.0, min(stall) / 4)) if stall else None):
             if stop is not None and stop.is_set():  # the caller's time is up: the stream ends here, not at its own pace
                 raise errors.ProviderError('stopped', None, None, 'stopped during the stream', answer.result() if answer.text else None)
-            if not line.startswith('data:'):
+            now = time.monotonic()
+            if line is not None:
+                last = now
+            if stall and (now - last > first or now - moved > quiet):
+                what = f'no byte for {now - last:.1f} s' if now - last > first else f'only keep-alives, no text or thought for {now - moved:.1f} s'
+                raise errors.ProviderError('stall', None, None, f'{what} after the stream opened',
+                                           answer.result() if answer.text or answer.reasoning or answer.calls else None)
+            if line is None or not line.startswith('data:'):
                 continue
             data = line[5:].strip()
             if data == '[DONE]':
+                answer.done = True
                 return
             try:
                 chunk = json.loads(data)
             except ValueError:
                 continue
             answer.feed(chunk)
+            if answer.size() > grown:
+                grown, moved = answer.size(), now
             if answer.finish and answer.usage:
                 return                             # all is said: some providers keep the stream open long after it
 
 
+def _learn(provider, model, learnt, body):
+    """S1: the request that was corrected got its answer: what the correction did is kept for this model of this host"""
+    mt = 'max_completion_tokens' if 'max_completion_tokens' in body else 'max_tokens'
+    for name in learnt & set(LEARN):
+        try:
+            lessons.learn(provider, model, name, body.get(mt) if name == 'cap' else True)
+        except Exception:                          # never lose an answer for a lesson
+            pass
+
+
 def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None, key=None, extra=None, session_id=None,
-         on_delta=None, client=None, stop=None, read=None, budget=None):
+         on_delta=None, client=None, stop=None, read=None, budget=None, stall=None):
     """one completion, streamed; returns {'message', 'text', 'reasoning', 'tool_calls', 'finish', 'usage'} or raises
     errors.ProviderError. A stream that breaks after some output raises 'stream_cut' with .partial = the result so far.
     budget (limiter.Budget): spent at every request sent beyond the first, the one the limiter counts: a corrected body sent again,
-    a resend without the key (Q4)"""
+    a resend without the key (Q4). stall: see _stream (C1). What a refusal taught about this model on this host (S1) is kept for the next call"""
     if key is None:
         from spawn import keys
         k = keys.load(provider)
@@ -379,6 +463,8 @@ def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None,
         key, extra = k['key'], extra or k['extra']
     url = catalog.base_url(provider, extra).rstrip('/') + '/chat/completions'
     body, used = build_body(provider, model, messages, tools, max_tokens, effort, session_id), set()
+    body = apply_lessons(body, lessons.get(provider, model))      # S1: what the host refused before is not sent again
+    learnt = set()
     from spawn.limiter import LIMITER
     own = client is None
     thinks = effort in ('medium', 'high', 'xhigh', 'max') or profile(provider).get('stream') is False
@@ -387,27 +473,33 @@ def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None,
         while True:
             answer = Answer(on_delta, provider)
             try:
-                _stream(client, url, headers(provider, key), body, answer, lambda h: LIMITER.observe(provider, key, model, h), stop)
+                _stream(client, url, headers(provider, key), body, answer, lambda h: LIMITER.observe(provider, key, model, h), stop, stall)
             except errors.ProviderError as e:
                 if e.kind == 'auth' and key and catalog.get(provider).get('anon'):
                     if budget is not None:
                         budget.spend(provider, 'without the key')
                     key = ''                         # a refused key on a provider whose free models need none: once more without it
                     continue
+                before = set(used)
                 fixed = correct(body, e.status, e.detail, used) if e.status in (400, 413, 429) else None
                 if fixed is None:
                     raise
+                learnt |= used - before
                 if budget is not None:
                     budget.spend(provider, 'correction')      # Q4: a corrected resend is a request to the host: it counts
                 body = fixed                         # at most 4 per call, on a 400/413
                 continue
             except httpx.HTTPError as exc:
+                if answer.finish:                    # S2: the stop reason had come: the answer is whole, what fell after it is not asked for again
+                    _learn(provider, model, learnt, body)
+                    return answer.result()
                 e = errors.from_exception(exc)
                 if answer.text or answer.reasoning or answer.calls:
                     e.kind, e.partial = 'stream_cut', answer.result()
                 raise e
-            if answer.finish is None and (answer.text or answer.calls):
+            if answer.finish is None and (answer.text or answer.calls) and not (answer.done and answer.usage):   # [DONE] and the usage: the stream's own end, a host that leaves the reason out
                 raise errors.ProviderError('stream_cut', None, None, 'stream ended without a finish reason', answer.result())
+            _learn(provider, model, learnt, body)
             return answer.result()
     finally:
         if own:
@@ -611,6 +703,9 @@ def list_models(provider, key=None, client=None, extra=None):
 
 def _prova():
     """no network: a fake provider (httpx.MockTransport) streams answers and refusals. python -m spawn.providers.openai_compat"""
+    import os
+    import tempfile
+    os.environ['CLAUDE_CONFIG_DIR'] = tempfile.mkdtemp(prefix='openai_compat_')      # S1: what a refusal teaches is written to the config dir: not the user's
     sse = lambda *chunks: ''.join(f'data: {json.dumps(c)}\n\n' for c in chunks) + 'data: [DONE]\n\n'
     seen, seen_headers, gemini_hdrs, cf_urls, lingered = [], [], [], [], []
 
