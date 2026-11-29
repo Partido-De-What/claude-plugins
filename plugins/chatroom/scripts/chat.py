@@ -3325,6 +3325,31 @@ def cmd_spawn(room, a):
         for p, _, m, until in rows:
             print(f"{p:<16} {m:<44} until {time.strftime('%Y-%m-%d %H:%M', time.localtime(until))}")
         return print(say('chat.say.cmd_spawn.blocks_none') if not rows else say('chat.say.cmd_spawn.blocks_how'))
+    if a.pairs[:1] == ['caps']:                       # spawn caps [HOST N | HOST default]: requests in flight at once on one host (Q1)
+        from spawn import limiter as lim
+        if len(a.pairs) == 3:
+            try:
+                saved = json.loads(lim.caps_path().read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                saved = {}
+            saved = saved if isinstance(saved, dict) else {}
+            if a.pairs[2] == 'default':
+                saved.pop(a.pairs[1], None)
+            elif a.pairs[2].isdigit() and int(a.pairs[2]) >= 1:
+                saved[a.pairs[1]] = int(a.pairs[2])
+            else:
+                sys.exit(say('chat.err.cmd_spawn.caps_usage'))
+            lim.caps_path().parent.mkdir(parents=True, exist_ok=True)
+            lim.caps_path().write_text(json.dumps(saved, indent=1), encoding='utf-8')
+            lim._CAPS[0] = 0                          # read again at once
+        elif len(a.pairs) != 1:
+            sys.exit(say('chat.err.cmd_spawn.caps_usage'))
+        from spawn.providers import catalog as pcat
+        print(say('chat.say.cmd_spawn.caps_head', n=lim.DEFAULT_CAP))
+        for host in sorted(set(pcat.FREE) | set(lim.user_caps()) | set(lim.HOST_CAP)):
+            if lim.host_cap(host) != lim.DEFAULT_CAP or host in lim.user_caps():
+                print(f"{host:<18} {lim.host_cap(host)}" + (' ' + say('chat.say.cmd_spawn.caps_mine') if host in lim.user_caps() else ''))
+        return print(say('chat.say.cmd_spawn.caps_how'))
     if a.pairs[:1] in (['consult'], ['council']):    # one question to many free models; the council: the N smartest, until N answered
         council = a.pairs[0] == 'council'
         if council and len(a.pairs) not in (2, 3):
@@ -3366,16 +3391,19 @@ def cmd_spawn(room, a):
                     left = oc.quota_left(oc.usage(host, k['key'], k['extra'])) if k else None
                     if left is not None:
                         print(sc.quota_note(host, left, sc.estimate(sent), sum(any(r['adapter'] == host for r in sc._routes(m, has_key)) for _, m in picked)))
+        budget = 1 if a.once else a.budget if a.budget else sc.BUDGET            # Q4: requests one question may send; --once: one and no other
         if a.dry:
             for i, (_, m) in enumerate(picked):
                 print(i + 1, m['canonical'], m.get('ctx', ''), [r['adapter'] for r in sc._routes(m, has_key)])
+            print('\n'.join(sc.estimate_lines(sc.estimate_requests(picked, has_key, budget, (a.n or 10) if council else None, mem, a.retry_dead),
+                                              budget, (a.n or 10) if council else None)))      # Q5: what the round would ask of each host
             return
         arm = None
         if a.claude:                                  # M11: the same question to Claude with web search, beside the free models
             import threading
             arm = threading.Thread(target=lambda: print(sc.claude_arm(sc.COUNCIL.format(n=a.n or 10, question=prompt) if council else prompt, out, a.claude)))
             arm.start()
-        kw = dict(deadline=a.deadline, web=a.web, max_tokens=a.max_tokens, retry_dead=a.retry_dead, limiter=LIMITER)
+        kw = dict(deadline=a.deadline, web=a.web, max_tokens=a.max_tokens, retry_dead=a.retry_dead, limiter=LIMITER, budget=budget, effort=a.effort or 'high')
         if council:
             sc.council(prompt, out, picked, has_key, complete, n=a.n or 10, **kw)
         else:
@@ -6923,6 +6951,9 @@ def _main():
     p.add_argument('--deadline', type=int, help='spawn consult/council: seconds for one route (none by default)')
     p.add_argument('--max-tokens', type=int, help='spawn consult/council: output asked (by default the most the host takes)')
     p.add_argument('--claude', help='spawn consult/council: ask the same of claude -p with web search, with this full model id')
+    p.add_argument('--once', action='store_true', help='spawn consult/council: one request to one host for each model, no retry, no other host')
+    p.add_argument('--budget', type=int, help='spawn consult/council: requests one question may send to the hosts, retries and corrections counted (5 by default)')
+    p.add_argument('--effort', choices=('low', 'medium', 'high', 'xhigh', 'max'), help='spawn consult/council: the effort asked of the models (high by default)')
     p.add_argument('--n', type=int, help='spawn council: how many models must answer (10 by default)')
     p.add_argument('--clear', nargs='?', const='', help='spawn blocks: take the limiter blocks off (of one host, or all)')
     p.add_argument('--common', action='store_true',

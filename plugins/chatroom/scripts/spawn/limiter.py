@@ -48,6 +48,11 @@ FREE_LIMITS = {'open_router': (20, 16, 'key'), 'nvidia_nim': (40, 4, 'key'), 'gr
                'mistral': (60, 2, 'key'), 'cerebras': (30, 4, 'model'), 'sambanova': (20, 2, 'model'), 'cohere': (20, 2, 'key'),
                'cloudflare': (300, 4, 'key'), 'huggingface': (30, 2, 'key')}
 DEFAULT = (20, 2, 'key')
+# Q9: tokens a minute one request may hold (input and output together) before any answer's headers have said it: the highest of the chat
+# models of the host, so that "this question does not fit" means no model of the host could take it. Groq: console.groq.com/docs/rate-limits
+# (read 29/11/2026: the Developer plan's base limits, chat models 2K to 8K a minute; the free plan's own figures are on the account's limits
+# page). A host added in the catalog says its own with 'tpm'. Once an answer's x-ratelimit-limit-tokens is seen, that one counts instead
+TPM_START = {'groq': 8000}
 HOST_CAP = {'gemini': 1, 'zai_api': 1}                # Q1: requests in flight on one host, whatever the model or the key (Gemini and Z.ai count per model or per account: one in all)
 DEFAULT_CAP = 1                                       # every other host: one at a time too; `spawn caps HOST N` or CHATROOM_HOST_CAP=groq=2 raises it
 MIXED ={'xkiro', 'open_router', 'kilo', 'huggingface', 'cloudflare', 'zai_api', 'tokenrouter', 'orcarouter'}   # hosts that list free and paid models side by side
@@ -97,6 +102,18 @@ def limits_of(provider):
         return tuple(catalog.get(provider).get('limits') or DEFAULT)
     except Exception:                                   # an unknown host, or the catalog not loadable here: the default
         return DEFAULT
+
+
+def tpm_start(provider):
+    """Q9: the tokens a minute known for a host before it has answered: TPM_START, else the 'tpm' of its catalog entry, else None"""
+    got = TPM_START.get(provider)
+    if got:
+        return got
+    try:
+        from spawn.providers import catalog
+        return catalog.get(provider).get('tpm') or None
+    except Exception:
+        return None
 
 
 def caps_path():
@@ -558,6 +575,12 @@ class Limiter:
         self.note_quota('open_router', key, info.get('limit_remaining'), info.get('limit'))
         self.note_daily('open_router', key, info.get('free_model_daily_requests'))
         return info
+
+    def tpm_of(self, provider, model, key=None):
+        """Q9: the tokens a minute one request of this route may hold: the limit its headers showed (the window the limiter keeps),
+        else what is known of the host at the start; None when neither"""
+        seen = self.route(provider, model, key).get('limit_tokens')
+        return seen or tpm_start(provider)
 
     def route(self, provider, model, key=None):
         """what is left on one route: {quota 0..1|None, remaining_requests, limit_requests, remaining_tokens, limit_tokens,

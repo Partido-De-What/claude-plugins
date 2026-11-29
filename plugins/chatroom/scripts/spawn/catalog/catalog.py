@@ -410,7 +410,7 @@ def probe(complete=None, only=None, workers=8):
 
     def one(m):
         res, tries = {'ok': False, 'error': 'no_host'}, {}
-        for r in [r for r in m['routes'] if r.get('free')][:4]:
+        for r in [r for r in m['routes'] if is_free(r)][:4]:
             t0, stop = time.time(), threading.Event()
             timer, line = threading.Timer(PROBE_WAIT, stop.set), threading.Timer(PROBE_LINE, stop.set)
             line.start()
@@ -469,14 +469,28 @@ def mark_gone(canonical, adapter):
     save(cat)
 
 
+NOT_FREE_S = 86400.0     # Q8: a route marked not free by what a host answered is left out this long, then it counts as free again (once more tried)
+
+
+def is_free(route, now=None):
+    """the route is free: its list says so, or it was marked not free by an answer (mark_not_free) more than NOT_FREE_S ago: credits
+    come back, a free window opens again, so what a host once answered is not held against it for ever. A route a list calls paid
+    (no not_free_at) stays paid"""
+    if route.get('free'):
+        return True
+    at = route.get('not_free_at')
+    return bool(at) and (now or time.time()) - at > NOT_FREE_S
+
+
 def mark_not_free(canonical, adapter):
-    """a host asked money for this model: the route stays, but no longer among the free ones (until a list says otherwise)"""
+    """a host asked money for this model: the route stays, but no longer among the free ones for NOT_FREE_S (or until a list says
+    otherwise): not_free_at is when"""
     cat = load()
     for m in cat['models']:
         if m['canonical'] == canonical:
             for r in m['routes']:
                 if r['adapter'] == adapter:
-                    r['free'] = False
+                    r['free'], r['not_free_at'] = False, time.time()
     save(cat)
 
 
@@ -511,7 +525,7 @@ def ping(only=None, top=None, complete=None, load_key=None, workers=8, vision=Fa
             line.cancel()
         return {'model': m['canonical'], 'host': r['adapter'], 's': round(time.time() - t0, 1), 'result': result}
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(lambda x: one(*x), [(m, r) for m in models for r in m['routes'] if r.get('free') and load_key(r['adapter'])]))
+        rows = list(pool.map(lambda x: one(*x), [(m, r) for m in models for r in m['routes'] if is_free(r) and load_key(r['adapter'])]))
     cat, now = load(), time.time()                       # the real answer of each route, for routes_of: not the latency of the host's list
     for m in cat['models']:
         for r in m.get('routes') or []:
