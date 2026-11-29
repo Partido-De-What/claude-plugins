@@ -25,6 +25,7 @@ from spawn.providers import catalog
 
 ATTRIBUTION = {'HTTP-Referer': 'https://github.com/ArtyomITA/claude-plugins', 'X-OpenRouter-Title': 'Chatroom (ArtyomITA)'}
 CONNECT, READ = 10.0, 180.0
+READ_THINK = 900.0         # Q10: seconds without a byte for a model that reasons (effort medium or more) or a host that answers whole: a role was cut at 180 s while it thought
 EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 VOCAB = {'all': {e: e for e in EFFORTS},
          'lmh': {'minimal': 'low', 'low': 'low', 'medium': 'medium', 'high': 'high', 'xhigh': 'high', 'max': 'high'},
@@ -353,9 +354,11 @@ def _stream(client, url, hdrs, body, answer, seen=None, stop=None):
 
 
 def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None, key=None, extra=None, session_id=None,
-         on_delta=None, client=None, stop=None, read=None):
+         on_delta=None, client=None, stop=None, read=None, budget=None):
     """one completion, streamed; returns {'message', 'text', 'reasoning', 'tool_calls', 'finish', 'usage'} or raises
-    errors.ProviderError. A stream that breaks after some output raises 'stream_cut' with .partial = the result so far"""
+    errors.ProviderError. A stream that breaks after some output raises 'stream_cut' with .partial = the result so far.
+    budget (limiter.Budget): spent at every request sent beyond the first, the one the limiter counts: a corrected body sent again,
+    a resend without the key (Q4)"""
     if key is None:
         from spawn import keys
         k = keys.load(provider)
@@ -366,7 +369,8 @@ def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None,
     body, used = build_body(provider, model, messages, tools, max_tokens, effort, session_id), set()
     from spawn.limiter import LIMITER
     own = client is None
-    client = client or httpx.Client(timeout=httpx.Timeout(read or READ, connect=CONNECT))     # read: seconds without a byte (a consult waits far longer)
+    thinks = effort in ('medium', 'high', 'xhigh', 'max') or PROFILES.get(provider, {}).get('stream') is False
+    client = client or httpx.Client(timeout=httpx.Timeout(read or (READ_THINK if thinks else READ), connect=CONNECT))     # read: seconds without a byte (a consult waits far longer)
     try:
         while True:
             answer = Answer(on_delta, provider)
@@ -374,12 +378,16 @@ def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None,
                 _stream(client, url, headers(provider, key), body, answer, lambda h: LIMITER.observe(provider, key, model, h), stop)
             except errors.ProviderError as e:
                 if e.kind == 'auth' and key and catalog.get(provider).get('anon'):
+                    if budget is not None:
+                        budget.spend(provider, 'without the key')
                     key = ''                         # a refused key on a provider whose free models need none: once more without it
                     continue
                 fixed = correct(body, e.status, e.detail, used) if e.status in (400, 413, 429) else None
                 if fixed is None:
                     raise
-                body = fixed                         # shortcut: a corrected resend is not counted by the limiter (at most 4 per call, on a 400/413)
+                if budget is not None:
+                    budget.spend(provider, 'correction')      # Q4: a corrected resend is a request to the host: it counts
+                body = fixed                         # at most 4 per call, on a 400/413
                 continue
             except httpx.HTTPError as exc:
                 e = errors.from_exception(exc)

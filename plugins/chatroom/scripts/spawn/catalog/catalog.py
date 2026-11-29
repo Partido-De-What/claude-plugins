@@ -394,7 +394,8 @@ def _kind(exc):
     return kind
 
 
-PROBE_WAIT = 60                                          # seconds the limiter may hold one try (a closed window): then the next host
+PROBE_WAIT = 60                                          # seconds the limiter may hold one try (a closed window): then the next host; counted from the request's turn on its host (Q2: the line of a host is not a closed window)
+PROBE_LINE = 1800                                        # Q2: and seconds a try may stand in the line of its host before it gives up
 
 
 def probe(complete=None, only=None, workers=8):
@@ -411,10 +412,10 @@ def probe(complete=None, only=None, workers=8):
         res, tries = {'ok': False, 'error': 'no_host'}, {}
         for r in [r for r in m['routes'] if r.get('free')][:4]:
             t0, stop = time.time(), threading.Event()
-            timer = threading.Timer(PROBE_WAIT, stop.set)
-            timer.start()
+            timer, line = threading.Timer(PROBE_WAIT, stop.set), threading.Timer(PROBE_LINE, stop.set)
+            line.start()
             try:
-                complete(r['adapter'], r['model_id'], PROBE_ASK, max_tokens=512, attempts=3, stop=stop)
+                complete(r['adapter'], r['model_id'], PROBE_ASK, max_tokens=512, attempts=3, stop=stop, on_turn=timer.start)
                 res = {'ok': True, 'ms': int((time.time() - t0) * 1000), 'host': r['adapter']}
                 tries[r['adapter']] = 'ok'
                 break
@@ -427,6 +428,7 @@ def probe(complete=None, only=None, workers=8):
                 res = {'ok': False, 'host': r['adapter'], 'error': kind}
             finally:
                 timer.cancel()
+                line.cancel()
         return m['canonical'], {**res, 'tries': tries, 'at': time.time()}      # tries: each host's answer, 'ok' or why not
 
     def flush():
@@ -491,14 +493,14 @@ def ping(only=None, top=None, complete=None, load_key=None, workers=8, vision=Fa
 
     def one(m, r):
         t0, stop = time.time(), threading.Event()
-        timer = threading.Timer(PROBE_WAIT, stop.set)
-        timer.start()
+        timer, line = threading.Timer(PROBE_WAIT, stop.set), threading.Timer(PROBE_LINE, stop.set)
+        line.start()
         try:
             if vision:
-                got = complete(r['adapter'], r['model_id'], PING_IMAGE, max_tokens=1024, attempts=1, stop=stop)
+                got = complete(r['adapter'], r['model_id'], PING_IMAGE, max_tokens=1024, attempts=1, stop=stop, on_turn=timer.start)
                 result = f"ok vision text={' '.join((got.get('text') or '').split())[:30]}"
             else:
-                got = complete(r['adapter'], r['model_id'], PING_ASK, tools=PING_TOOL, max_tokens=1024, attempts=1, stop=stop)
+                got = complete(r['adapter'], r['model_id'], PING_ASK, tools=PING_TOOL, max_tokens=1024, attempts=1, stop=stop, on_turn=timer.start)
                 result = f"ok tool={len(got.get('tool_calls') or [])} text={len(got.get('text') or '')}"
         except Exception as exc:
             result = f"error {_kind(exc)}: {' '.join(str(getattr(exc, 'detail', exc)).split())[:100]}"
@@ -506,6 +508,7 @@ def ping(only=None, top=None, complete=None, load_key=None, workers=8, vision=Fa
                 mark_gone(m['canonical'], r['adapter'])
         finally:
             timer.cancel()
+            line.cancel()
         return {'model': m['canonical'], 'host': r['adapter'], 's': round(time.time() - t0, 1), 'result': result}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         rows = list(pool.map(lambda x: one(*x), [(m, r) for m in models for r in m['routes'] if r.get('free') and load_key(r['adapter'])]))

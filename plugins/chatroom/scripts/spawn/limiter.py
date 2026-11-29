@@ -19,6 +19,7 @@ resets; OpenRouter's /key adds the free daily requests (refresh_openrouter, call
 counted down with the requests started today. route() gives, for one route, the share left in its tightest window, the
 requests and tokens left, when that window resets and the 429s of the last 10 minutes: what the runner uses to pick a
 host, and what the cards show. Nothing is known about a route before its first answer."""
+import contextlib
 import email.utils
 import hashlib
 import json
@@ -29,14 +30,17 @@ import re
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
+import machine
 from spawn import errors
 
 ATTEMPTS, BASE_DELAY, MAX_DELAY, JITTER = 10, 2.0, 60.0, 1.0
 WINDOW = 60.0
 GONE_S = 3600.0                                      # a 404 or a 403 on a route: an hour, not one try per item of the job
 OUT_SHORT = 900.0                                    # a quota with no word on how long: a quarter of an hour, then one try again
-LONG_RETRY = 600.0                                   # a Retry-After past this is a quota, not a wait: the roles change host
+LONG_RETRY = 60.0                                    # Q6: a Retry-After past this (any retryable kind) closes the route for that long, as free-claude-code does: who waits fails at once and changes host; 60 itself is still a backoff
+PAID_S = 3600.0                                      # Q6: how long "this model asked for money" counts toward "the whole host asks for money"
 # requests per minute, in flight at once, and whether the provider counts per model ('model') or per key ('key').
 # shortcut: published free-tier figures as of 10/2026, a 429 with Retry-After still corrects them; when a provider
 # publishes per-model limits in its model list, read them from there.
@@ -44,7 +48,9 @@ FREE_LIMITS = {'open_router': (20, 16, 'key'), 'nvidia_nim': (40, 4, 'key'), 'gr
                'mistral': (60, 2, 'key'), 'cerebras': (30, 4, 'model'), 'sambanova': (20, 2, 'model'), 'cohere': (20, 2, 'key'),
                'cloudflare': (300, 4, 'key'), 'huggingface': (30, 2, 'key')}
 DEFAULT = (20, 2, 'key')
-MIXED = {'xkiro', 'open_router', 'kilo', 'huggingface', 'cloudflare', 'zai_api', 'tokenrouter', 'orcarouter'}   # hosts that list free and paid models side by side
+HOST_CAP = {'gemini': 1, 'zai_api': 1}                # Q1: requests in flight on one host, whatever the model or the key (Gemini and Z.ai count per model or per account: one in all)
+DEFAULT_CAP = 1                                       # every other host: one at a time too; `spawn caps HOST N` or CHATROOM_HOST_CAP=groq=2 raises it
+MIXED ={'xkiro', 'open_router', 'kilo', 'huggingface', 'cloudflare', 'zai_api', 'tokenrouter', 'orcarouter'}   # hosts that list free and paid models side by side
 RECENT = 600.0                                      # the 429s that count against a route: the last 10 minutes
 _RL = re.compile(r'x-ratelimit-(limit|remaining|reset)(?:-(.+))?', re.I)
 _DURATION = re.compile(r'(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?')
@@ -80,6 +86,158 @@ def fingerprint(key):
     return hashlib.sha256(str(key).encode()).hexdigest()[:12]
 
 
+def limits_of(provider):
+    """(rpm, in flight per lane, 'key'|'model') of a host: FREE_LIMITS, else the 'limits' of its catalog entry (a host added
+    there), else DEFAULT"""
+    got = FREE_LIMITS.get(provider)
+    if got:
+        return got
+    try:
+        from spawn.providers import catalog
+        return tuple(catalog.get(provider).get('limits') or DEFAULT)
+    except Exception:                                   # an unknown host, or the catalog not loadable here: the default
+        return DEFAULT
+
+
+def caps_path():
+    import layers
+    return layers.chatroom_dir() / 'spawn' / 'caps.json'
+
+
+def slots_dir():
+    import layers
+    return layers.chatroom_dir() / 'spawn' / 'slots'
+
+
+_CAPS = [0.0, {}]                                       # when the user's caps were read, and what they say
+
+
+def user_caps():
+    """what the user set: CHATROOM_HOST_CAP="gemini=1,groq=2" and spawn/caps.json ({"groq": 2}); read again every two seconds"""
+    if time.time() - _CAPS[0] > 2:
+        got = {}
+        try:
+            for x in str(os.environ.get('CHATROOM_HOST_CAP') or '').split(','):
+                k, _, v = x.partition('=')
+                if k.strip() and v.strip().isdigit():
+                    got[k.strip()] = int(v)
+            file = json.loads(caps_path().read_text(encoding='utf-8'))
+            got.update({k: int(v) for k, v in file.items() if str(v).isdigit()} if isinstance(file, dict) else {})
+        except (OSError, ValueError, TypeError):
+            pass
+        _CAPS[:] = [time.time(), got]
+    return _CAPS[1]
+
+
+def host_cap(provider):
+    """requests in flight at once on one host: the user's setting, then the 'cap' of its catalog entry, then HOST_CAP, then 1"""
+    got = user_caps().get(provider) or HOST_CAP.get(provider)
+    if not got:
+        try:
+            from spawn.providers import catalog
+            got = catalog.get(provider).get('cap')
+        except Exception:
+            got = None
+    return max(1, int(got or DEFAULT_CAP))
+
+
+class HostSlots:
+    """Q1: at most `cap` requests in flight on a host, counted across every process of this user (the viewer, a consult, a
+    script). A slot is an OS lock on a file of its own (machine.py's way: msvcrt or fcntl, which the system lets go when its
+    process dies, so a dead process holds nothing). In one process the waiters of a host stand in one line, first come first
+    served, so forty models waiting for one host do not push each other aside. A folder that cannot be written costs the
+    cross-process part only: the count in this process stays."""
+
+    def __init__(self, folder, cap=None, poll=0.2):
+        self.dir, self.cap, self.poll = Path(folder), cap or host_cap, poll
+        self.cond = threading.Condition()
+        self.line, self.held = {}, {}                   # host -> tickets waiting, first at the front; host -> slots this process holds
+
+    def _try(self, host, cap):
+        """the descriptor of a slot file of the host that nobody holds; -1 when all are held; None when files cannot be used here"""
+        name = re.sub(r'[^A-Za-z0-9_.-]', '_', str(host))[:60] or 'host'
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            for i in range(cap):
+                fd = os.open(str(self.dir / f'{name}.{i}.flock'), os.O_RDWR | os.O_CREAT)
+                if machine._try(fd):
+                    return fd
+                os.close(fd)
+        except OSError:
+            return None
+        return -1
+
+    def acquire(self, host, stop=None):
+        """wait for a slot of the host; returns what release() takes. `stop` (an Event) ends the wait with 'stopped'"""
+        ticket = object()
+        with self.cond:
+            self.line.setdefault(host, deque()).append(ticket)
+        try:
+            while True:
+                if stop is not None and stop.is_set():
+                    raise errors.ProviderError('stopped', None, None, 'the role was stopped')
+                cap = self.cap(host)
+                with self.cond:
+                    mine = self.line[host][0] is ticket and self.held.get(host, 0) < cap
+                    if mine:
+                        self.held[host] = self.held.get(host, 0) + 1
+                if mine:
+                    fd = self._try(host, cap)
+                    if fd != -1:
+                        return host, fd
+                    with self.cond:
+                        self.held[host] -= 1
+                with self.cond:
+                    self.cond.wait(self.poll)
+        finally:
+            with self.cond:
+                self.line[host].remove(ticket)
+                self.cond.notify_all()
+
+    def release(self, slot):
+        host, fd = slot
+        if fd is not None:
+            machine._release(fd)
+        with self.cond:
+            self.held[host] = max(0, self.held.get(host, 1) - 1)
+            self.cond.notify_all()
+
+    def waiting(self, host):
+        """how many requests of this process stand in the line of the host (the ones in flight are not in it)"""
+        with self.cond:
+            return len(self.line.get(host, ()))
+
+
+class Budget:
+    """Q4: the requests one question may send upstream, in one count: the first, the tries after a 429 or an overload, the
+    corrections of a refused body, the resume of a cut stream, the empty answer asked again, the repairs of a tool call. When it
+    is spent the next one is not sent: ProviderError 'budget'. n None: no cap, still counted. refill(): a new round of the
+    same question (the model asked for a search and gets the result): a search is not counted as a retry. count(host) is told
+    of every request, so a consult can say at the end how many went to each host."""
+
+    def __init__(self, n=5, count=None):
+        self.n, self.used, self.total, self.hosts, self.count = n, 0, 0, {}, count
+        self.lock = threading.Lock()
+
+    def spend(self, host='', why='request'):
+        with self.lock:
+            if self.n is not None and self.used >= self.n:
+                raise errors.ProviderError('budget', None, None, f'the question has used its {self.n} requests to the hosts: the next ({why}) was not sent')
+            self.used += 1
+            self.total += 1
+            self.hosts[host] = self.hosts.get(host, 0) + 1
+        if self.count:
+            self.count(host)
+
+    def left(self):
+        with self.lock:
+            return None if self.n is None else max(0, self.n - self.used)
+
+    def refill(self):
+        with self.lock:
+            self.used = 0
+
+
 class _Lane:
     def __init__(self, rpm, concurrency):
         self.rpm, self.concurrency, self.base_rpm, self.slow_until = rpm, concurrency, rpm, 0.0   # slow_until: a 429 with no word halved rpm
@@ -88,21 +246,33 @@ class _Lane:
 
 
 class Limiter:
-    def __init__(self, sleep=time.sleep, clock=time.monotonic, path=None):
+    def __init__(self, sleep=time.sleep, clock=time.monotonic, path=None, slots=None):
         self.cond = threading.Condition()
+        self.slots = slots                              # Q1: HostSlots (one request in flight per host, across processes), or None: no queue
         self.path, self.path_seen = path, None          # path: hosts out of quota, shared by every process of this user
         self.lanes, self.quota, self.sleep, self.clock = {}, {}, sleep, clock
         self.windows, self.hits, self.seen = {}, {}, set()       # lane name -> {window: {limit, remaining, reset_at}}; route -> 429 times
         self.daily, self.today = {}, {}                          # (provider, key) -> free requests a day; -> [UTC day, requests started]
-        self.out, self.paid = {}, {}                             # name (or provider, key, model) -> wall clock when it comes back; (provider, key) -> models that asked for money
+        self.out, self.paid = {}, {}                             # name (or provider, key, model) -> wall clock when it comes back; (provider, key) -> {model: when it stops counting} that asked for money
 
     def _name(self, provider, key, model):
-        scope = FREE_LIMITS.get(provider, DEFAULT)[2]
+        scope = limits_of(provider)[2]
         return (provider, fingerprint(key), model if scope == 'model' else '*')
 
     def _lane(self, provider, key, model):
-        rpm, conc, _ = FREE_LIMITS.get(provider, DEFAULT)
+        rpm, conc, _ = limits_of(provider)
         return self.lanes.setdefault(self._name(provider, key, model), _Lane(rpm, conc))
+
+    def _blocked(self, names):
+        """a route that said its quota is over (or sent a long Retry-After) fails at once, for who asks and for who already waits:
+        said with the time it ends and the seconds left, so a caller knows when to come back (free-claude-code's "retry this route in N s")"""
+        with self.cond:
+            self._sync()
+            until = max((self.out.get(n, 0) for n in names), default=0)
+            left = until - time.time()
+            if left > 0:
+                raise errors.ProviderError('quota', None, left, 'this host said its quota is over (limiter), blocked until '
+                                           + time.strftime('%Y-%m-%d %H:%M', time.localtime(until)) + f': retry this route in {int(left)} s')
 
     def _admit(self, lane, stop, names=()):
         """wait for a start in the window, a free slot and (during an episode) the probe's turn; True when this one is
@@ -114,10 +284,7 @@ class Limiter:
                 self._sync()
                 if lane.slow_until and self.clock() >= lane.slow_until:
                     lane.rpm, lane.slow_until = lane.base_rpm, 0.0
-                until = max((self.out.get(n, 0) for n in names), default=0)
-                if until > time.time():                  # B3: said with the time it ends, so a caller knows when to come back
-                    raise errors.ProviderError('quota', None, None, 'this host said its quota is over (limiter), blocked until '
-                                               + time.strftime('%Y-%m-%d %H:%M', time.localtime(until)))
+                self._blocked(names)
                 now = self.clock()
                 while lane.starts and lane.starts[0] <= now - WINDOW:
                     lane.starts.popleft()
@@ -176,100 +343,148 @@ class Limiter:
                     return
                 self.cond.wait(min(max(0.05, min(w['reset_at'] for w in short) - now), 1.0))
 
-    def run(self, provider, key, model, fn, stop=None, tokens=None, attempts=ATTEMPTS):
+    def run(self, provider, key, model, fn, stop=None, tokens=None, attempts=ATTEMPTS, budget=None, on_turn=None):
         """fn() under the limiter, attempted up to 10 times while the failure is one a wait can fix. fn raises
         errors.ProviderError (or an httpx error); anything else goes straight up. stop: a threading.Event that ends the
         waiting (the role was stopped). tokens: what the request will count against the provider's tokens per minute
         (its input and its max_tokens): it waits for the window to hold them. attempts: fewer than 10 when the caller has
-        another host to go to (the last error is raised after them)"""
+        another host to go to (the last error is raised after them). budget: a Budget, spent at every request sent (Q4).
+        on_turn: called once, when the request has its turn on the host (its slot is taken): what a timer that must not
+        count the wait in the line starts from (ping, probe).
+        With slots (Q1) a request holds its host's slot while it is in flight and not while it waits to try again"""
         lane = self._lane(provider, key, model)
-        last = None
-        for _ in range(max(1, int(attempts or ATTEMPTS))):
+        names = (self._name(provider, key, model), (provider, fingerprint(key), model))
+        last, told = None, False
+        for n in range(max(1, int(attempts or ATTEMPTS))):
+            slot = None
             try:
-                if tokens:
-                    self._tokens(provider, key, model, tokens, stop)
-                probe = self._admit(lane, stop, (self._name(provider, key, model), (provider, fingerprint(key), model)))
-            except errors.ProviderError as e:
-                if e.kind == 'stopped' and last:           # the cause, not "stopped": what the host said the tries before
-                    raise errors.ProviderError('stopped', last.status, None, f'stopped after {_ + 1} tries, the last: {last.kind} {last.status or ""} {last.detail[:200]}')
-                raise
-            self._count(provider, key, model)
-            try:
-                out = fn()
-            except Exception as exc:
-                err = errors.from_exception(exc) if not isinstance(exc, errors.ProviderError) else exc
-                if err.kind == 'rate_limit' and (err.retry_after or 0) > LONG_RETRY:
-                    err = errors.ProviderError('quota', err.status, err.retry_after, err.detail)
-                if err.kind in ('rate_limit', 'quota'):
-                    with self.cond:
-                        self.hits.setdefault((provider, model), deque(maxlen=200)).append(self.clock())
-                if err.kind in ('quota', 'payment', 'not_found', 'forbidden'):
-                    self._mark_out(provider, key, model, err)
-                if err.kind == 'rate_limit' and err.retry_after is None:
-                    with self.cond:                        # a 429 with no Retry-After: the free tier is tighter than written, half the pace for 10 minutes
-                        lane.rpm, lane.slow_until = max(1, lane.base_rpm // 2), self.clock() + 600
-                if err.kind != 'stream_cut' and err.kind not in errors.RETRYABLE:
-                    self._done(lane, probe, None, neutral=not probe)    # not the lane's fault; a probe that got an answer reopens it
-                    raise err
-                self._done(lane, probe, err)
-                if err.kind == 'stream_cut':
-                    raise err                        # the caller resumes from the partial answer, it is not resent whole
-                last = err
-                continue
-            self._done(lane, probe, None)
-            return out
+                try:
+                    if tokens:
+                        self._tokens(provider, key, model, tokens, stop)
+                    self._blocked(names)                       # before the line: a host out of quota is not waited for
+                    if self.slots is not None:
+                        slot = self.slots.acquire(provider, stop)
+                    if on_turn and not told:
+                        told = True
+                        on_turn()
+                    probe = self._admit(lane, stop, names)
+                except errors.ProviderError as e:
+                    if e.kind == 'stopped' and last:           # the cause, not "stopped": what the host said the tries before
+                        raise errors.ProviderError('stopped', last.status, None, f'stopped after {n + 1} tries, the last: {last.kind} {last.status or ""} {last.detail[:200]}')
+                    raise
+                if budget is not None:
+                    try:
+                        budget.spend(provider, 'retry' if n else 'request')
+                    except errors.ProviderError:
+                        self._done(lane, probe, None, neutral=True)
+                        raise
+                self._count(provider, key, model)
+                try:
+                    out = fn()
+                except Exception as exc:
+                    err = errors.from_exception(exc) if not isinstance(exc, errors.ProviderError) else exc
+                    if err.kind in errors.RETRYABLE and (err.retry_after or 0) > LONG_RETRY:
+                        err = errors.ProviderError('quota', err.status, err.retry_after, err.detail)   # Q6: a long Retry-After closes the route for that long, whatever the status
+                    if err.kind in ('rate_limit', 'quota'):
+                        with self.cond:
+                            self.hits.setdefault((provider, model), deque(maxlen=200)).append(self.clock())
+                    if err.kind in ('quota', 'payment', 'account', 'not_found', 'forbidden'):
+                        self._mark_out(provider, key, model, err)
+                    if err.kind == 'rate_limit' and err.retry_after is None:
+                        with self.cond:                        # a 429 with no Retry-After: the free tier is tighter than written, half the pace for 10 minutes
+                            lane.rpm, lane.slow_until = max(1, lane.base_rpm // 2), self.clock() + 600
+                    if err.kind != 'stream_cut' and err.kind not in errors.RETRYABLE:
+                        self._done(lane, probe, None, neutral=not probe)    # not the lane's fault; a probe that got an answer reopens it
+                        raise err
+                    self._done(lane, probe, err)
+                    if err.kind == 'stream_cut':
+                        raise err                        # the caller resumes from the partial answer, it is not resent whole
+                    last = err
+                    continue
+                self._done(lane, probe, None)
+                return out
+            finally:
+                if slot is not None:
+                    self.slots.release(slot)
         raise last
 
     def _mark_out(self, provider, key, model, err):
         """no more requests until it is back: to this model, to the whole host when it said its day is over (a host that
-        counts per model: that model) or when a second model asks for money (one alone may be paid only). shortcut: in this
-        process only, so a new process spends one try per host to find out; a file if that ever costs"""
+        counts per model: that model) or when a second model asks for money (one alone may be paid only). Written to the
+        shared file under its lock, so every process of the user sees it. Q6: only a payment error counts toward "the whole
+        host asks for money" (before, any later error did), and what counts is forgotten after PAID_S"""
         wall, wide, one = time.time(), self._name(provider, key, model), (provider, fingerprint(key), model)
         until = (int(wall // 86400) + 1) * 86400 if errors.daily(err) else wall + (GONE_S if err.kind in ('not_found', 'forbidden') else err.retry_after or OUT_SHORT)
         with self.cond:
-            paid = self.paid.setdefault(wide[:2], set())
-            if err.kind == 'payment':
-                paid.add(model)
-            mixed = err.kind == 'payment' and provider in MIXED      # free and paid models on one host: money for one says nothing of the others
-            self.out[wide if (len(paid) > 1 and not mixed) or (err.kind == 'quota' and errors.daily(err)) else one] = until
-            self._save_out()
+            host_wide = err.kind == 'quota' and errors.daily(err)
+            if err.kind in ('payment', 'account'):
+                paid = self.paid.setdefault(wide[:2], {})
+                paid[model] = wall + PAID_S
+                for m in [m for m, gone in paid.items() if gone <= wall]:
+                    del paid[m]
+                host_wide = host_wide or (len(paid) > 1 and provider not in MIXED) or getattr(err, 'todo', '') in ('github', 'verify')   # MIXED: free and paid models on one host: money for one says nothing of the others
+            name = wide if host_wide else one
+            self._edit_out(lambda out: out.__setitem__(name, max(until, out.get(name, 0))))
             self.cond.notify_all()
 
     def _sync(self):
-        """what other processes found out (the viewer, a script of the user): the shared file, read again when it changed"""
+        """what other processes found out (the viewer, a script of the user): the shared file is the truth, read again when it changed.
+        Q6: it replaces what this process held, so a clear() made by another process is not undone by one that never saw it"""
         if not self.path:
             return
         try:
-            st = self.path.stat().st_mtime_ns
+            st = self.path.stat()
         except OSError:
             return
-        if st == self.path_seen:
+        sig = (st.st_mtime_ns, st.st_size)
+        if sig == self.path_seen:
             return
-        self.path_seen = st
+        self.path_seen = sig
         try:
             got = json.loads(self.path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return
         now = time.time()
-        for k, until in got.items():
-            n = tuple(k.split('|', 2))
-            if len(n) == 3 and until > now and until > self.out.get(n, 0):
-                self.out[n] = until
+        self.out = {tuple(k.split('|', 2)): u for k, u in got.items() if len(k.split('|', 2)) == 3 and isinstance(u, (int, float)) and u > now}
 
-    def _save_out(self):
-        if not self.path:
-            return
-        self._sync()
-        now = time.time()
-        data = {'|'.join(n): u for n, u in self.out.items() if u > now}
+    @contextlib.contextmanager
+    def _file_lock(self):
+        """the OS lock of the shared file for one read-change-write (best effort: five seconds, then without it)"""
+        fd = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(f'.{os.getpid()}.tmp')
-            tmp.write_text(json.dumps(data), encoding='utf-8')
-            os.replace(tmp, self.path)
-            self.path_seen = self.path.stat().st_mtime_ns
+            fd = os.open(str(self.path.with_suffix('.flock')), os.O_RDWR | os.O_CREAT)
+            end = time.time() + 5
+            while not machine._try(fd) and time.time() < end:
+                time.sleep(0.02)
         except OSError:
             pass
+        try:
+            yield
+        finally:
+            if fd is not None:
+                machine._release(fd)
+
+    def _edit_out(self, fn):
+        """fn(out) changes the blocks in place; with a shared file: read it, change, write it whole, all under its lock (two
+        processes do not lose each other's change). Returns what fn returns"""
+        with self.cond:
+            if not self.path:
+                return fn(self.out)
+            with self._file_lock():
+                self._sync()
+                got = fn(self.out)
+                now = time.time()
+                data = {'|'.join(n): u for n, u in self.out.items() if u > now}
+                try:
+                    tmp = self.path.with_suffix(f'.{os.getpid()}.tmp')
+                    tmp.write_text(json.dumps(data), encoding='utf-8')
+                    os.replace(tmp, self.path)
+                    st = self.path.stat()
+                    self.path_seen = (st.st_mtime_ns, st.st_size)
+                except OSError:
+                    pass
+                return got
 
     def blocks(self):
         """[(provider, key fingerprint, model or '*', until)] still in force, the soonest end first: `spawn blocks`"""
@@ -280,22 +495,16 @@ class Limiter:
 
     def clear(self, provider=None):
         """take the blocks off (of one provider, or all) to try again on purpose; returns how many"""
-        with self.cond:
-            self._sync()
-            gone = [n for n in self.out if provider is None or n[0] == provider]
+        def drop(out):
+            gone = [n for n in out if provider is None or n[0] == provider]
             for n in gone:
-                del self.out[n]
-            self.path_seen = None
-            if self.path:
-                try:
-                    self.path.write_text(json.dumps({'|'.join(n): u for n, u in self.out.items()}), encoding='utf-8')
-                except OSError:
-                    pass
+                del out[n]
             return len(gone)
+        return self._edit_out(drop)
 
     def is_out(self, provider, model, key=None):
         """the host said its quota is over, or wants money"""
-        scoped = model if FREE_LIMITS.get(provider, DEFAULT)[2] == 'model' else '*'
+        scoped = model if limits_of(provider)[2] == 'model' else '*'
         wall = time.time()
         with self.cond:
             self._sync()
@@ -355,7 +564,7 @@ class Limiter:
         reset_s (of the tightest window), recent_429 (10 min), cooldown_s, down, inflight}. key None: the best key seen"""
         now, wall = self.clock(), time.time()
         with self.cond:
-            scope = FREE_LIMITS.get(provider, DEFAULT)[2]
+            scope = limits_of(provider)[2]
             names = [n for n in set(self.windows) | set(self.lanes) | {(p, f, '*') for p, f in self.daily}
                      if n[0] == provider and n[2] == (model if scope == 'model' else '*')
                      and (key is None or n[1] == fingerprint(key))]
@@ -430,7 +639,7 @@ def out_path():
     return layers.chatroom_dir() / 'spawn' / 'out.json'
 
 
-LIMITER = Limiter(path=out_path())                   # one per process; what is out of quota is shared through the file
+LIMITER = Limiter(path=out_path(), slots=HostSlots(slots_dir()))   # one per process; what is out of quota and who is in flight on a host are shared through files
 
 
 def _prova():
