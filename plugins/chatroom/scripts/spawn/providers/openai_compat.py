@@ -60,6 +60,7 @@ PROFILES = {
     'agnes': {'reasoning': ('template', 'enable_thinking')},
     'poolside': {'reasoning': ('template', 'enable_thinking')},
     'novita': {'reasoning': ('flag', 'enable_thinking')},
+    'ovhcloud': {}, 'requesty': {}, 'inferbase': {}, 'routeway': {}, 'tokenharbor': {}, 'opentyphoon': {}, 'cheapllm': {}, 'freeinference': {},   # 1.3.7
 }
 REASONING_FIELDS = ('reasoning_effort', 'reasoning', 'thinking', 'chat_template_kwargs', 'enable_thinking')
 HISTORY_REASONING = ('reasoning_content', 'reasoning_details', 'reasoning')
@@ -416,7 +417,7 @@ def _gemini_models(payload, next_page, pages=10):
             out.append({'id': mid, 'name': str(m.get('displayName') or mid), 'ctx': m.get('inputTokenLimit'),
                         'max_out': m.get('outputTokenLimit'), 'tools': True if mid.startswith('gemini-') else None,
                         'reasoning': m.get('thinking') if isinstance(m.get('thinking'), bool) else None,
-                        'free': True, 'price_in': None, 'price_out': None, 'modalities': None})   # Google's list does not say
+                        'free': True, 'free_basis': 'host', 'price_in': None, 'price_out': None, 'modalities': None})   # Google's list does not say
         token = payload.get('nextPageToken')
         if not token:
             break
@@ -542,16 +543,19 @@ def list_models(provider, key=None, client=None, extra=None):
         params = m.get('supported_parameters') if isinstance(m.get('supported_parameters'), list) else None
         arch = m.get('architecture') if isinstance(m.get('architecture'), dict) else {}
         top = m.get('top_provider') if isinstance(m.get('top_provider'), dict) else {}
-        free = (str(m['id']).endswith(':free') or (pin == 0 and pout == 0) or bool(catalog.get(provider).get('all_free'))
-                or bool(m.get('free') or m.get('is_free')))
         spec = catalog.get(provider)
-        if not free and pin is None and pout is None:         # a list with no prices: the provider's own free tier says
-            if spec.get('free_ids'):
-                free = re.search(spec['free_ids'], str(m['id']), re.IGNORECASE) is not None
-            elif spec.get('quota_usage') and key:
-                quota = free_quota(provider, key, extra, client) if quota is None else quota
-                free = quota
-        out.append({'id': str(m['id']), 'name': str(m.get('name') or m['id']),
+        # H6: free is a pair (host, model), and says on what it rests: the provider's own flag, a price of 0 both ways, the
+        # host's free-model ids, a quota that is open, or only "the host's free plan covers its catalog" ('host', the weakest)
+        basis = ('flag' if str(m['id']).endswith(':free') or m.get('free') or m.get('is_free') else
+                 'price' if (pin == 0 and pout == 0) or (spec.get('free_max_out') is not None and pout is not None
+                                                          and pout * 1e6 <= spec['free_max_out']) else
+                 'ids' if spec.get('free_ids') and re.search(spec['free_ids'], str(m['id']), re.IGNORECASE) else
+                 'host' if spec.get('all_free') else None)
+        if basis is None and pin is None and pout is None and not spec.get('free_ids') and spec.get('quota_usage') and key:
+            quota = free_quota(provider, key, extra, client) if quota is None else quota     # a list with no prices: the quota says
+            basis = 'quota' if quota else None
+        free = basis is not None
+        out.append({'id': str(m['id']), 'name': str(m.get('name') or m['id']), 'free_basis': basis,
                     'ctx': m.get('context_length') or m.get('context_window') or m.get('max_context_length'),
                     'max_out': top.get('max_completion_tokens') or m.get('max_completion_tokens') or m.get('max_output_tokens'),
                     'tools': ('tools' in params) if params is not None else (m.get('capabilities') or {}).get('function_calling') if isinstance(m.get('capabilities'), dict) else None,
@@ -673,7 +677,7 @@ def _prova():
     assert build_body('novita', 'n', msgs, effort='high')['enable_thinking'] is True and 'enable_thinking' not in build_body('novita', 'n', msgs)
     assert set(PROFILES) == set(catalog.FREE), set(PROFILES) ^ set(catalog.FREE)
     ms = list_models('open_router', key='k', client=client)
-    assert ms[0] == {'id': 'a/free-one:free', 'name': 'Free One', 'ctx': 131072, 'max_out': 8192, 'tools': True, 'reasoning': True,
+    assert ms[0] == {'id': 'a/free-one:free', 'name': 'Free One', 'free_basis': 'flag', 'ctx': 131072, 'max_out': 8192, 'tools': True, 'reasoning': True,
                      'free': True, 'price_in': 0.0, 'price_out': 0.0, 'modalities': ['text'],
                      'benchmarks': {'artificial_analysis': {'intelligence_index': 61.2}}}, ms[0]
     assert ms[1]['free'] is False and ms[1]['tools'] is False and abs(ms[1]['price_out'] - 8.0) < 1e-9

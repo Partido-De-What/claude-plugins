@@ -114,6 +114,19 @@ def save(provider, key, extra=None, slot=None):
 
 
 def load_all(provider):
+    """the keys a request may use, [{'key', 'extra', 'slot'}]: the stored ones, then the environment variable (_stored). A
+    host that is not free any more has none (catalog 'not_free': no free route reaches it); a host that needs no key
+    (catalog 'nokey') has one empty key when none is stored"""
+    p = catalog.get(provider)
+    if p.get('not_free'):
+        return []
+    out = _stored(provider)
+    if not out and p.get('nokey'):
+        out = [{'key': '', 'extra': {}, 'slot': None}]
+    return out
+
+
+def _stored(provider):
     """[{'key', 'extra', 'slot'}] of a provider, the stored ones first, then its environment variable"""
     out = []
     for p in _files(provider):
@@ -165,9 +178,11 @@ def status():
     states = _states()
     out = {}
     for pid, p in catalog.ALL.items():
-        keys = [{'slot': k['slot'], **states.get(f'{pid}.{k["slot"]}', {'state': 'unchecked'})} for k in load_all(pid)]
+        keys = [{'slot': k['slot'], **states.get(f'{pid}.{k["slot"]}', {'state': 'unchecked'})} for k in _stored(pid)]
         out[pid] = {'name': p['name'], 'signup': p['signup'], 'offer': p['offer'], 'extra': list(p.get('extra', ())),
-                    'pkce': bool(p.get('pkce')), 'can_verify': bool(p.get('verify')), 'keys': keys}
+                    'pkce': bool(p.get('pkce')), 'can_verify': bool(p.get('verify')), 'keys': keys,
+                    'nokey': bool(p.get('nokey')), 'not_free': str(p.get('not_free') or ''),
+                    'privacy': str(p.get('privacy') or ''), 'terms': str(p.get('terms') or '')}
     return out
 
 
@@ -175,7 +190,7 @@ def scrub(text):
     """the text without any stored key and without anything shaped like an OpenRouter key"""
     text = OPENROUTER_KEY.sub('sk-or-v1-***', str(text))
     for pid in catalog.ALL:
-        for k in load_all(pid):
+        for k in _stored(pid):
             if len(k['key']) >= 8:
                 text = text.replace(k['key'], '***')
     return text
@@ -231,7 +246,7 @@ def _probe(provider, probe, key, extra, client):
 
 def check(provider, slot=None, client=None):
     """verify the stored key in slot (the first one when None) and remember the result, never the key"""
-    keys = [k for k in load_all(provider) if slot is None or k['slot'] == slot]
+    keys = [k for k in _stored(provider) if slot is None or k['slot'] == slot]
     if not keys:
         raise ValueError(f'no key for {provider}')
     k = keys[0]

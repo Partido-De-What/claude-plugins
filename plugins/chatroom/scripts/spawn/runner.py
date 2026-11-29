@@ -130,7 +130,7 @@ def routes_of(canonical, cat=None, need=None):
     rs = [r for r in (m or {}).get('routes', []) if r.get('free') and r.get('tools') is not False and tries.get(r['adapter']) not in catalog.DEAD
           and (not need or need in (r.get('modalities') or []) or (r.get('vision') or {}).get('ok'))]
     fresh = lambda p: p if p and time.time() - float(p.get('at') or time.time()) < 86400 else {}   # a ping of last week says little
-    return sorted(rs, key=lambda r: (not fresh(r.get('ping')).get('ok'), fresh(r.get('ping')).get('ms') or 10 ** 6))
+    return sorted(rs, key=lambda r: (catalog.proof_rank(m or {}, r), not fresh(r.get('ping')).get('ok'), fresh(r.get('ping')).get('ms') or 10 ** 6))   # H6: a route that never answered for real goes last
 
 
 def best_route(room, canonical, name=None, exclude=()):

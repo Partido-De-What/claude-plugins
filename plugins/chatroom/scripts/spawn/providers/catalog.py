@@ -7,7 +7,14 @@ variable that may hold a key, how the key travels (auth), extra fields the provi
 and the probe that checks a key without generating anything (verify: path or absolute URL, the field a good answer has,
 the statuses that mean "rejected"); all_free: the free tier covers every model of the provider (its model list has
 no prices), else a model is free when its own entry says so. A provider without a probe can only be "unverified": a public model list cannot tell
-a good key from a bad one. Subscription providers (ChatGPT, Copilot, Kimi Code, coding plans) are left out on purpose."""
+a good key from a bad one. Subscription providers (ChatGPT, Copilot, Kimi Code, coding plans) are left out on purpose.
+
+Fields added in 1.3.7: not_free = the reason a host is not counted as free any more (a payment method is needed, the free
+models need another tool): its keys stay in the setup card with the reason, but keys.load() gives nothing for it, so no
+free route uses it; nokey = the host answers without any key (keys.load() gives an empty key); limits = (requests a
+minute, in flight, 'key' or 'model') for the limiter, daily / tpd = the published daily caps (requests, tokens); profile =
+the host's request profile (see openai_compat.PROFILES); privacy = what the host does with the prompts ('trains', 'logs',
+'staff' or 'none'), shown in the setup card; terms = the page that says it."""
 
 FREE = {
     'open_router': {'name': 'OpenRouter', 'base': 'https://openrouter.ai/api/v1', 'signup': 'https://openrouter.ai/keys',
@@ -26,10 +33,14 @@ FREE = {
                 'env': 'MISTRAL_API_KEY', 'offer': 'Experiment plan', 'verify': ('/models', 'data', ())},
     'mistral_codestral': {'all_free': True, 'name': 'Mistral Codestral', 'base': 'https://codestral.mistral.ai/v1', 'signup': 'https://console.mistral.ai/',
                           'env': 'CODESTRAL_API_KEY', 'offer': 'codestral, devstral'},
-    'cerebras': {'all_free': True, 'name': 'Cerebras', 'base': 'https://api.cerebras.ai/v1', 'signup': 'https://cloud.cerebras.ai',
-                 'env': 'CEREBRAS_API_KEY', 'offer': 'free tier', 'verify': ('/models', 'data', ())},
-    'sambanova': {'all_free': True, 'name': 'SambaNova', 'base': 'https://api.sambanova.ai/v1', 'signup': 'https://cloud.sambanova.ai/apis',
-                  'env': 'SAMBANOVA_API_KEY', 'offer': 'free tier', 'verify': ('/models', 'data', ())},
+    # 29/11/2026, inference-docs.cerebras.ai/support/rate-limits: a $5 credit trial of 30 days, and it needs a verified payment method
+    'cerebras': {'name': 'Cerebras', 'base': 'https://api.cerebras.ai/v1', 'signup': 'https://cloud.cerebras.ai',
+                 'env': 'CEREBRAS_API_KEY', 'offer': 'credit trial', 'verify': ('/models', 'data', ()),
+                 'not_free': 'a $5 credit trial of 30 days that needs a verified payment method'},
+    # 29/11/2026, docs.sambanova.ai/docs/en/models/rate-limits: "Free Tier: applied when there is no payment method linked", two models
+    'sambanova': {'name': 'SambaNova', 'base': 'https://api.sambanova.ai/v1', 'signup': 'https://cloud.sambanova.ai/apis',
+                  'env': 'SAMBANOVA_API_KEY', 'offer': '2 models, 20 requests a day', 'verify': ('/models', 'data', ()),
+                  'free_ids': r'^(gpt-oss-120b|gemma-4-31b-it)$', 'limits': (20, 1, 'model'), 'daily': 20, 'tpd': 200000},
     'cohere': {'all_free': True, 'name': 'Cohere', 'base': 'https://api.cohere.ai/compatibility/v1', 'signup': 'https://dashboard.cohere.com/api-keys',
                'env': 'COHERE_API_KEY', 'offer': 'trial key', 'verify': ('https://api.cohere.com/v1/models?page_size=1', 'models', (401, 498))},
     'cloudflare': {'all_free': True, 'name': 'Cloudflare Workers AI', 'base': 'https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1',
@@ -39,16 +50,20 @@ FREE = {
                    'verify_fallback': ('https://api.cloudflare.com/client/v4/user/tokens/verify', 'result', (401,)),
                    # /ai/v1/models answers 405: the account's model search, in OpenRouter's format (as free-claude-code asks it)
                    'models': ('https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/models/search?format=openrouter', 'openai')},
-    'huggingface': {'all_free': True, 'name': 'Hugging Face', 'base': 'https://router.huggingface.co/v1', 'signup': 'https://huggingface.co/settings/tokens',
-                    'env': 'HUGGINGFACE_API_KEY', 'offer': 'monthly credits', 'verify': ('https://huggingface.co/api/whoami-v2', 'name', (401,))},
+    # 29/11/2026, huggingface.co/docs/inference-providers/pricing: free users have no monthly credits, credits are bought
+    'huggingface': {'name': 'Hugging Face', 'base': 'https://router.huggingface.co/v1', 'signup': 'https://huggingface.co/settings/tokens',
+                    'env': 'HUGGINGFACE_API_KEY', 'offer': 'credits to buy', 'verify': ('https://huggingface.co/api/whoami-v2', 'name', (401,)),
+                    'not_free': 'free accounts have no included credits: using it means buying credits'},
     'siliconflow': {'name': 'SiliconFlow', 'base': 'https://api.siliconflow.com/v1', 'signup': 'https://cloud.siliconflow.com/account/ak',
                     'env': 'SILICONFLOW_API_KEY', 'offer': 'small models free', 'verify': ('/user/info', 'data', (401,))},
     'ollama_cloud': {'all_free': True, 'name': 'Ollama Cloud', 'base': 'https://ollama.com/v1', 'signup': 'https://ollama.com/settings/keys',
                      'env': 'OLLAMA_API_KEY', 'offer': 'free quota'},
     'kilo': {'name': 'Kilo', 'base': 'https://api.kilo.ai/api/gateway', 'signup': 'https://app.kilo.ai', 'env': 'KILO_API_KEY', 'offer': 'free models',
              'anon': True},                         # free models answer without a key too (200 requests an hour per IP, Kilo's docs)
+    # 29/11/2026, opencode.ai/docs/zen: "Free-tier chat models require OpenCode"; other clients use the paid models (the CLI arm runs `opencode run`)
     'opencode_zen': {'name': 'OpenCode Zen', 'base': 'https://opencode.ai/zen/v1', 'signup': 'https://opencode.ai/auth',
-                     'env': 'OPENCODE_API_KEY', 'offer': 'free models'},
+                     'env': 'OPENCODE_API_KEY', 'offer': 'free models inside OpenCode only',
+                     'not_free': 'the free models work only inside OpenCode; its API is paid (use the OpenCode CLI arm instead)'},
     'vercel': {'name': 'Vercel AI Gateway', 'base': 'https://ai-gateway.vercel.sh/v1', 'signup': 'https://vercel.com/docs/ai-gateway',
                'env': 'AI_GATEWAY_API_KEY', 'offer': 'credits and free models', 'verify': ('/credits', 'balance', (401,))},
     'zenmux': {'name': 'ZenMux', 'base': 'https://zenmux.ai/api/v1', 'signup': 'https://zenmux.ai/platform/pay-as-you-go',
@@ -67,8 +82,44 @@ FREE = {
                 'env': 'ZAI_API_KEY', 'offer': 'glm flash free', 'free_ids': 'flash'},   # no prices in its list: the flash models are the free ones
     'agnes': {'name': 'Agnes AI', 'base': 'https://apihub.agnes-ai.com/v1', 'signup': 'https://agnes-ai.com/', 'env': 'AGNES_API_KEY',
               'offer': '3 flash models free'},
+    # 29/11/2026: neither platform.poolside.ai nor docs.poolside.ai says anything about a free tier or a free period; the
+    # free Laguna models stay reachable through OpenRouter and the other gateways that list them at price 0
     'poolside': {'name': 'Poolside', 'base': 'https://inference.poolside.ai/v1', 'signup': 'https://platform.poolside.ai/',
-                 'env': 'POOLSIDE_API_KEY', 'offer': 'laguna free'},
+                 'env': 'POOLSIDE_API_KEY', 'offer': 'free offer not confirmed',
+                 'not_free': 'its official pages do not say it is free (the Laguna models are free through OpenRouter)'},
+    # ---- 1.3.7: hosts read on their official pages on 29/11/2026. None needs a card, a payment, a phone or a document at sign-up
+    # (not read from a page = said in 'terms'); no request was sent to any of them (no key). limits = what the pages publish.
+    'ovhcloud': {'all_free': True, 'name': 'OVHcloud AI Endpoints', 'base': 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
+                 'signup': 'https://www.ovhcloud.com/en/public-cloud/ai-endpoints/', 'env': 'OVH_AI_ENDPOINTS_ACCESS_TOKEN',
+                 'offer': 'no key: 2 requests a minute per IP and model', 'nokey': True, 'limits': (2, 1, 'model'),
+                 'privacy': 'none', 'terms': 'https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-capabilities'},
+    'requesty': {'name': 'Requesty', 'base': 'https://router.requesty.ai/v1', 'signup': 'https://app.requesty.ai/sign-up',
+                 'env': 'REQUESTY_API_KEY', 'offer': '13 free models, 200 requests a day',
+                 'free_ids': r'^(nvidia/nemotron-3-ultra-550b-a55b|nvidia/nemotron-3-super-120b-a12b|nvidia/nemotron-3-nano-30b-a3b|'
+                             r'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning|nvidia/nemotron-3\.5-lightning-30b-a3b|nvidia/muse-glimmer-30b|'
+                             r'poolside/laguna-xs\.2|poolside/laguna-m\.1|google/gemma-4-31b-it|mistral/leanstral-1-5|novita/ling-3\.1-flash|'
+                             r'novita/inclusionai/ling-3\.0-tiny)$',
+                 'limits': (20, 1, 'key'), 'daily': 200, 'privacy': 'logs', 'terms': 'https://docs.requesty.ai/features/free-models'},
+    'inferbase': {'name': 'Inferbase', 'base': 'https://api.inferbase.ai/v1', 'signup': 'https://inferbase.ai/',
+                  'env': 'INFERBASE_API_KEY', 'offer': 'managed models up to $2 per 1M output, 100 a day',
+                  'free_max_out': 2.0, 'limits': (10, 1, 'key'), 'daily': 100, 'monthly': 5000, 'privacy': 'logs',
+                  'terms': 'https://inferbase.ai/terms'},    # /v1 is from the research note: the pages give only the host api.inferbase.ai
+    'routeway': {'name': 'Routeway', 'base': 'https://api.routeway.ai/v1', 'signup': 'https://routeway.ai/',
+                 'env': 'ROUTEWAY_API_KEY', 'offer': '"(Free)" models, 200 requests a day, one at a time',
+                 'limits': (10, 1, 'key'), 'daily': 200, 'privacy': 'none', 'terms': 'https://routeway.ai/pricing'},   # per minute not published; its card rule is not on its pages
+    'tokenharbor': {'name': 'Token Harbor', 'base': 'https://tokenharbor.ai/v1', 'signup': 'https://tokenharbor.ai/',
+                    'env': 'TOKENHARBOR_API_KEY', 'offer': 'DeepSeek V4.1 Flash and MiMo V2.6 Flash, enabled in the dashboard',
+                    'free_ids': r'(deepseek-v4\.1-flash|mimo-v2\.6-flash)', 'limits': (60, 2, 'key'), 'privacy': 'staff',
+                    'terms': 'https://tokenharbor.ai/pricing'},
+    'opentyphoon': {'name': 'OpenTyphoon', 'base': 'https://api.opentyphoon.ai/v1', 'signup': 'https://playground.opentyphoon.ai/api-key',
+                    'env': 'TYPHOON_API_KEY', 'offer': 'free key, 200 requests a minute', 'free_ids': r'^typhoon-v2',
+                    'limits': (200, 2, 'key'), 'privacy': '', 'terms': 'https://docs.opentyphoon.ai/en/'},      # its pages say nothing on data or terms
+    'cheapllm': {'name': 'cheapllm.shop', 'base': 'https://cheapllm.shop/v1', 'signup': 'https://cheapllm.shop/',
+                 'env': 'CHEAPLLM_API_KEY', 'offer': 'deepseek-v4.1-flash, one request at a time', 'all_free': True,
+                 'limits': (30, 1, 'key'), 'privacy': 'none', 'terms': 'https://cheapllm.shop/terms'},    # free requests are for your own use: no proxy, no shared keys
+    'freeinference': {'name': 'FreeInference (Harvard)', 'base': 'https://freeinference.org/v1', 'signup': 'https://freeinference.org/',
+                      'env': 'FREEINFERENCE_API_KEY', 'offer': 'quota not published, email only', 'all_free': True,
+                      'limits': (20, 1, 'key'), 'privacy': 'trains', 'terms': 'https://freeinference.org/terms'},   # logs every prompt, may publish them anonymized
     'novita': {'name': 'Novita', 'base': 'https://api.novita.ai/openai/v1', 'signup': 'https://novita.ai/settings/key-management',
                'env': 'NOVITA_API_KEY', 'offer': '1 free model',
                'verify': ('https://api.novita.ai/openapi/v1/billing/balance/detail', 'availableBalance', ())},
@@ -96,6 +147,16 @@ def get(provider):
         return ALL[provider]
     except KeyError:
         raise UnknownProvider(f'unknown provider {str(provider)[:40]!r}; known: {", ".join(ALL)}') from None
+
+
+def not_free(provider):
+    """why a host is not counted as free any more (its entry's 'not_free'), or '' for a host that is; unknown host: ''"""
+    return str(ALL.get(provider, {}).get('not_free') or '')
+
+
+def free_hosts():
+    """the hosts a free route may use: FREE without the ones that are not free any more"""
+    return [p for p in FREE if not not_free(p)]
 
 
 def base_url(provider, extra=None):

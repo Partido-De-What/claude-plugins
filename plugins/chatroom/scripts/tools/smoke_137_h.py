@@ -1,0 +1,145 @@
+"""1.3.7 HOST: catalog of hosts (H1 no key, H2 new hosts, H5 not free any more, H6 free = pair host+model), privacy notice (H3),
+the function index (H7), the CLI arm (H4, H8). No network: fake hosts (httpx.MockTransport) and fake executables.
+Run: python -X utf8 smoke_137_h.py"""
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
+BASE = Path(tempfile.mkdtemp(prefix='smoke137h_'))
+os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
+os.environ['CHATROOM_SECRETS'] = str(BASE / 'secrets')
+os.environ['CHATROOM_RELAUNCHED'] = '1'
+(BASE / 'claude' / 'chatroom').mkdir(parents=True)
+sys.path.insert(0, SCRIPTS)
+import httpx  # noqa: E402
+from spawn import keys  # noqa: E402
+from spawn.providers import catalog as providers  # noqa: E402
+from spawn.providers import openai_compat as oc  # noqa: E402
+from spawn.catalog import catalog  # noqa: E402
+
+for p in providers.ALL.values():                      # a key of the real environment must not leak into the test
+    os.environ.pop(p.get('env') or '_', None)
+
+fails = 0
+
+
+def ok(name, cond, info=''):
+    global fails
+    print(('PASS ' if cond else 'FAIL ') + name + ('' if cond else f'  [{str(info)[:700]}]'), flush=True)
+    fails += not cond
+
+
+class Host:
+    """a fake host: records every request, answers a model list on /models and a streamed OK on /chat/completions"""
+
+    def __init__(self, models=None):
+        self.seen, self.models = [], models or []
+        self.client = httpx.Client(transport=httpx.MockTransport(self.answer))
+
+    def answer(self, request):
+        self.seen.append(request)
+        if request.url.path.endswith('/models'):
+            return httpx.Response(200, json={'data': self.models})
+        chunk = {'choices': [{'delta': {'content': 'OK'}, 'finish_reason': 'stop'}], 'usage': {'prompt_tokens': 3, 'completion_tokens': 1}}
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n')
+
+
+MSG = [{'role': 'user', 'content': 'Reply with OK'}]
+priced = lambda i, pin, pout: {'id': i, 'pricing': {'prompt': str(pin / 1e6), 'completion': str(pout / 1e6)}}
+
+# ---------------------------------------------------------------- H5: hosts that are not free any more
+NOT_FREE = ('cerebras', 'huggingface', 'opencode_zen', 'poolside')
+ok('H5 the four hosts say why they are not free', all(providers.not_free(p) for p in NOT_FREE), [providers.not_free(p) for p in NOT_FREE])
+ok('H5 free_hosts() leaves them out and keeps the free ones', not set(NOT_FREE) & set(providers.free_hosts()) and 'groq' in providers.free_hosts())
+for p in NOT_FREE:
+    keys.save(p, 'key-saved-before-1234')
+ok('H5 a key saved before is never used by a free route', all(keys.load(p) is None and keys.load_all(p) == [] for p in NOT_FREE))
+st = keys.status()
+ok('H5 but the setup card still sees the key and the reason', all(len(st[p]['keys']) == 1 and st[p]['not_free'] for p in NOT_FREE), st['cerebras'])
+ok('H5 scrub still hides those keys', 'key-saved-before-1234' not in keys.scrub('x key-saved-before-1234 y'))
+old = {'providers': {}, 'models': [{'canonical': 'm', 'name': 'm', 'routes': [{'adapter': 'cerebras', 'model_id': 'm', 'free': True},
+                                                                              {'adapter': 'groq', 'model_id': 'm', 'free': True}]}]}
+new = catalog.refresh(old, [], lambda pid: [], now=1000.0)
+ok('H5 an older catalog loses the routes of a host that is not free any more', [r['adapter'] for r in new['models'][0]['routes']] == ['groq'], new['models'])
+ok('H5 SambaNova stays free, for its two models only', not providers.not_free('sambanova') and 'all_free' not in providers.get('sambanova'))
+h = Host([priced('gpt-oss-120b', 0.22, 0.8), priced('gemma-4-31B-it', 0.1, 0.3), priced('Meta-Llama-3.3-70B-Instruct', 0.6, 1.2)])
+got = oc.list_models('sambanova', key='k', client=h.client)
+ok('H5 its free models are named by id even where the list has prices', [m['free'] for m in got] == [True, True, False], got)
+ok('H5 and the daily cap is written', providers.get('sambanova')['daily'] == 20 and providers.get('sambanova')['limits'][0] == 20)
+
+# ---------------------------------------------------------------- H1: a host with no key
+ok('H1 OVHcloud needs no key', providers.get('ovhcloud').get('nokey') is True and providers.get('ovhcloud')['base'].startswith('https://oai.endpoints.kepler.ai.cloud.ovh.net/v1'))
+ok('H1 keys.load gives an empty key, so every free route sees a key', keys.load('ovhcloud') == {'key': '', 'extra': {}, 'slot': None}, keys.load('ovhcloud'))
+ok('H1 only the hosts that need no key get one', [p for p in providers.free_hosts() if keys.load(p)] == ['ovhcloud'], [p for p in providers.free_hosts() if keys.load(p)])
+ok('H1 the setup card says it needs none', keys.status()['ovhcloud']['nokey'] is True and keys.status()['ovhcloud']['keys'] == [])
+h = Host([{'id': 'gpt-oss-120b'}, {'id': 'Qwen3-32B'}])
+got = oc.list_models('ovhcloud', client=h.client)
+ok('H1 the model list goes out with no Authorization header, every model free by the host', 'authorization' not in h.seen[0].headers and all(m['free'] and m['free_basis'] == 'host' for m in got), got)
+h = Host()
+res = oc.chat('ovhcloud', 'gpt-oss-120b', MSG, client=h.client)
+ok('H1 a chat goes out with no key, to the OVH address', res['text'] == 'OK' and 'authorization' not in h.seen[0].headers
+   and str(h.seen[0].url) == 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', [str(r.url) for r in h.seen])
+os.environ['OVH_AI_ENDPOINTS_ACCESS_TOKEN'] = 'ovh-token-123456'
+h = Host()
+oc.chat('ovhcloud', 'gpt-oss-120b', MSG, client=h.client)
+ok('H1 a token in the environment is used when there is one', h.seen[0].headers.get('authorization') == 'Bearer ovh-token-123456')
+os.environ.pop('OVH_AI_ENDPOINTS_ACCESS_TOKEN')
+cat = catalog.refresh({'providers': {}, 'models': []}, [p for p in providers.free_hosts() if keys.load(p)],
+                      lambda pid: oc.list_models(pid, client=Host([{'id': 'gpt-oss-120b'}]).client), now=1000.0)
+ok('H1 the catalog reads it like any other host', [r['adapter'] for m in cat['models'] for r in m['routes']] == ['ovhcloud'], cat['models'])
+
+# ---------------------------------------------------------------- H2: hosts with a key and only a registration
+NEW = ('requesty', 'inferbase', 'routeway', 'tokenharbor', 'opentyphoon', 'cheapllm', 'freeinference')
+for p in NEW:
+    e = providers.get(p)
+    ok(f'H2 {p}: an entry with address, sign-up page, variable, limits and a privacy field',
+       e['base'].startswith('https://') and e['signup'].startswith('https://') and e['env'] and len(e['limits']) == 3 and 'privacy' in e and e['terms'].startswith('https://'), e)
+    ok(f'H2 {p}: no key, no free route', keys.load(p) is None)
+    keys.save(p, 'k-' + p + '-123456')
+    h = Host()
+    res = oc.chat(p, 'some-model', MSG, client=h.client)
+    ok(f'H2 {p}: a chat reaches its address with the key as a bearer token', res['text'] == 'OK' and str(h.seen[0].url) == e['base'].rstrip('/') + '/chat/completions'
+       and h.seen[0].headers.get('authorization') == 'Bearer k-' + p + '-123456', [str(r.url) for r in h.seen])
+free_of = lambda pid, rows: [m['free'] for m in oc.list_models(pid, key='k', client=Host(rows).client)]
+ok('H2 Requesty: only its 13 free ids (here three of them and one paid)', free_of('requesty', [{'id': 'google/gemma-4-31b-it'}, {'id': 'poolside/laguna-xs.2'}, {'id': 'openai/gpt-5'}, {'id': 'nvidia/nemotron-3.5-lightning-30b-a3b'}]) == [True, True, False, True])
+ok('H2 Requesty: and a price of 0 counts too', free_of('requesty', [priced('x/free-by-price', 0, 0)]) == [True])
+ok('H2 Inferbase: managed models up to $2 per 1M output tokens', free_of('inferbase', [priced('a', 0.1, 1.5), priced('b', 1, 2.0), priced('c', 3, 8)]) == [True, True, False])
+ok('H2 Token Harbor: the two free routes by id', free_of('tokenharbor', [{'id': 'deepseek-v4.1-flash'}, {'id': 'MiMo-V2.6-Flash'}, {'id': 'qwen3.7-max'}]) == [True, True, False])
+ok('H2 OpenTyphoon: the typhoon models', free_of('opentyphoon', [{'id': 'typhoon-v2.5-30b-a3b-instruct'}, {'id': 'typhoon-v2.1-12b-instruct'}, {'id': 'other'}]) == [True, True, False])
+ok('H2 Routeway: the models priced 0', free_of('routeway', [priced('minimax-m3.1-flash', 0, 0), priced('kimi-k2.7-code', 1, 3)]) == [True, False])
+ok('H2 cheapllm.shop and FreeInference: the whole list', free_of('cheapllm', [{'id': 'deepseek-v4.1-flash-1017'}]) == [True] and free_of('freeinference', [{'id': 'glm-5.3'}]) == [True])
+ok('H2 the host with one request at a time says so in its limits', providers.get('cheapllm')['limits'][1] == 1 and providers.get('routeway')['limits'][1] == 1)
+ok('H2 the daily caps are written', providers.get('requesty')['daily'] == 200 and providers.get('routeway')['daily'] == 200 and providers.get('inferbase')['daily'] == 100)
+ok('H2 the profile table has every host of the catalog', set(oc.PROFILES) == set(providers.FREE), set(oc.PROFILES) ^ set(providers.FREE))
+
+# ---------------------------------------------------------------- H6: free is a pair (host, model), and its last real try shows
+rows = [{'id': 'a:free'}, {'id': 'b', 'is_free': True}, priced('c', 0, 0), {'id': 'zai-flash'}, {'id': 'plain'}]
+got = {m['id']: m['free_basis'] for m in oc.list_models('open_router', key='k', client=Host(rows).client)}
+ok('H6 each free model says on what it rests: flag, flag, price, none, none', [got.get(i) for i in ('a:free', 'b', 'c', 'plain')] == ['flag', 'flag', 'price', None], got)
+got = {m['id']: m['free_basis'] for m in oc.list_models('zai_api', key='k', client=Host([{'id': 'glm-flash'}, {'id': 'glm-5.3'}]).client)}
+ok('H6 a host\'s own ids give "ids"', got == {'glm-flash': 'ids', 'glm-5.3': None}, got)
+ok('H6 a host whose whole free plan is assumed gives "host", the weakest', {m['free_basis'] for m in oc.list_models('groq', key='k', client=Host([{'id': 'x'}]).client)} == {'host'})
+cat = catalog.refresh({'providers': {}, 'models': []}, ['groq'], lambda pid: oc.list_models(pid, key='k', client=Host([{'id': 'x'}]).client), now=1000.0)
+r0 = cat['models'][0]['routes'][0]
+ok('H6 the catalog keeps the basis on the route', r0.get('free_basis') == 'host', r0)
+ok('H6 the ping a list read leaves is not a try: the route is "never"', catalog.route_proof(cat['models'][0], r0)['state'] == 'never', r0)
+m = {'canonical': 'm', 'routes': [{'adapter': 'a', 'ping': {'ok': True, 'ms': 5, 'at': 100.0, 'real': True}},
+                                  {'adapter': 'b', 'ping': {'ok': True, 'ms': 1, 'at': 100.0}},
+                                  {'adapter': 'c', 'ping': {'ok': False, 'ms': 1, 'at': 100.0, 'real': True}},
+                                  {'adapter': 'd', 'ping': {'ok': True, 'ms': 1, 'at': 50.0, 'real': True}}],
+     'probe': {'at': 200.0, 'tries': {'d': 'quota', 'e': 'ok'}}}
+proof = [catalog.route_proof(m, r) for r in m['routes']]
+ok('H6 a real ping gives ok or failed, with its time', proof[0] == {'state': 'ok', 'at': 100.0, 'why': ''} and proof[2]['state'] == 'failed' and proof[2]['why'] == 'ping', proof)
+ok('H6 the later of ping and probe wins (the probe at 200 saw d fail after its ping at 50 succeeded)', proof[3] == {'state': 'failed', 'at': 200.0, 'why': 'quota'}, proof[3])
+ok('H6 proof_rank: ok 0, never 1, failed 2', [catalog.proof_rank(m, r) for r in m['routes']] == [0, 1, 2, 2])
+from spawn import runner  # noqa: E402
+cat_ = {'models': [{**m, 'canonical': 'm', 'routes': [{**r, 'free': True, 'tools': True, 'model_id': 'm'} for r in m['routes']]}]}
+order = [r['adapter'] for r in runner.routes_of('m', cat=cat_)]
+ok('H6 routes_of: the route that answered first, the never tried next, the failed last', order == ['a', 'b', 'c', 'd'], order)
+
+print(f'{"FAILED " + str(fails) if fails else "ALL PASSED"}', flush=True)
+sys.exit(1 if fails else 0)
