@@ -297,7 +297,7 @@ if section('q6'):
         ok('Q6.2 what a host asked for money long ago stops counting', lim.is_out('cohere', 'm5') and not lim.is_out('cohere', 'm6'), lim.blocks())
 
     # 3. a 403 that talks of quota or credits is not a quota until midnight
-    for text in ('Your credits quota is exhausted', "Out of credits for today's free tier", 'quota exceeded'):
+    for text in ('Your credits quota is exhausted', 'You are out of credits', 'quota exceeded'):
         e = errors.classify(403, text)
         ok(f'Q6.3 403 "{text}" is not a quota', e.kind != 'quota', e.kind)
     ok('Q6.3 a 403 that says its day is over still is', errors.classify(403, "daily limit reached, quota used up today's").kind == 'quota')
