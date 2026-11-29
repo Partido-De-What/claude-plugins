@@ -38,6 +38,7 @@ REASONING_TOKENS = 12000     # a model that reasons spends max_tokens on it firs
 HOST_INPUT = {'nvidia_nim': 25000}
 LOOP_WINDOW, LOOP_REPEAT, WAITED = 10, 5, 5   # S6: one call seen more than 5 times in the last 10 is a loop; a call that took 5 s or more was a wait, not a burn of the quota
 MAX_HANDOVERS = 3       # S9: handovers in a row with no step that worked between them, then the role stops
+STALL, RATE_SWITCH = (180.0, 300.0), 10.0     # S4 C2, only for a role that has another host: no byte for 180 s or only keep-alives for 300 s, a host that asks more than 10 s of waiting: the host is left
 TAIL_TOKENS, TOOL_CUT = 20000, 1000    # S9: the tail a handover is written from (pi keeps about 20000), and what a tool answer keeps when the host said even that is too much
 NAME =re.compile(r'[A-Z][A-Z0-9_]{1,19}\Z')
 STATES = ('service', 'switch', 'notokens', 'stopped')
@@ -363,10 +364,12 @@ class Runner(threading.Thread):
         mt = max_tokens or self.budget(role)
         here = f"{r['adapter']}:{r['model_id']}"        # another free host of the model: give this one 3 tries, not the limiter's 10
         alt = role.get('canonical') and best_route(self.room, role['canonical'], self.name, exclude=(here, *role.get('tried', [])))
+        # S4 C2: with another host to go to a silent stream and a long wait are left, not waited for (an hour of a role is an hour of the room)
+        left = {'stall': STALL, 'max_wait': RATE_SWITCH} if alt else {}
         return self._complete(r['adapter'], r['model_id'], h, tools=defs, max_tokens=mt, effort=role.get('effort'),
                               session_id=f"{self.name}-{r['adapter']}", stop=self.stop,
                               tokens=tokens(h) + (tokens(defs) if defs else 0) + mt,   # the limiter waits until the host's tokens a minute hold it
-                              attempts=ATTEMPTS_WITH_ALTERNATIVE if alt else None)
+                              attempts=ATTEMPTS_WITH_ALTERNATIVE if alt else None, **left)
 
     def over(self):
         """the role left the room (chat.py remove) or the user or the lead closed it (CLOSED): the thread ends"""

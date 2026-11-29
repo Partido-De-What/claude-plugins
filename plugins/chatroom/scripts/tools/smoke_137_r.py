@@ -393,11 +393,109 @@ if section('s9'):
            short[0] == h[0] and 1 < len(short) < len(h), len(short))
     attempt('S9 the check ran', s9)
 
-# ------------------------------------------------------------------------------------------------ S4 and C2 come after QUOTA's stall and max_wait
-if section('s4'):
-    ok('S4 NOT DONE YET: waits for the kind "stall" of QUOTA', False, 'todo')
+# ------------------------------------------------------------------------------------------------ S4 and C2: a stalled stream, a long wait
+# They ask the provider layer of QUOTA (q137: the stall kind, recovery.complete(max_wait=, stall=)): without it there is nothing to ask
+from spawn.providers import openai_compat, recovery  # noqa: E402
+from spawn import limiter as limiter_mod  # noqa: E402
+LAYER = 'stall' in errors.KINDS and 'max_wait' in recovery.complete.__code__.co_varnames
+
+
+def two_hosts(name, hosts=2):
+    room, routes = world(name, hosts=hosts)
+    make_role(room, 'ARCH', routes[0])
+    return room, routes
+
+
+def real_complete(lim, chat_fake):
+    """the Runner's complete: the real recovery.complete and a real Limiter, the host's answer faked at openai_compat.chat"""
+    def complete(provider, model, msgs, **kw):
+        real, openai_compat.chat = openai_compat.chat, chat_fake
+        try:
+            return recovery.complete(provider, model, msgs, key='k', limiter=lim, **kw)
+        finally:
+            openai_compat.chat = real
+    return complete
+
+
+def step_error(r, room):
+    try:
+        r.step(runner.roles(room)['ARCH'])
+    except errors.ProviderError as e:
+        return e
+
+
 if section('c2'):
-    ok('C2 NOT DONE YET: waits for max_wait of QUOTA', False, 'todo')
+    def c2():
+        if not LAYER:
+            print('SKIP C2 needs the provider layer of q137 (max_wait, stall): run it on the merge, or with SMOKE_SCRIPTS on a copy that has both')
+            return
+        room, routes = two_hosts('c2')
+        seen = []
+        r = runner.Runner(room, 'ARCH', lambda provider, model, msgs, **kw: seen.append(kw) or reply('x'))
+        r.call(runner.roles(room)['ARCH'], [{'role': 'user', 'content': 'q'}])
+        ok('C2 a role that has another host asks for the 10 s switch and the stall control: max_wait and stall go to the provider layer',
+           seen[0].get('max_wait') == runner.RATE_SWITCH == 10.0 and seen[0].get('stall') == runner.STALL == (180.0, 300.0), seen[0])
+        solo, routes = two_hosts('c2solo', hosts=1)
+        seen.clear()
+        r = runner.Runner(solo, 'ARCH', lambda provider, model, msgs, **kw: seen.append(kw) or reply('x'))
+        r.call(runner.roles(solo)['ARCH'], [{'role': 'user', 'content': 'q'}])
+        ok('C2 a role with no other host waits as it did: no max_wait, no stall in the call', 'max_wait' not in seen[0] and 'stall' not in seen[0], seen[0])
+
+        lim, asked = limiter_mod.Limiter(), []
+
+        def chat_fake(provider, model, msgs, **kw):
+            asked.append(provider)
+            if provider == 'open_router':
+                raise errors.ProviderError('rate_limit', 429, 30.0, 'slow down, 30 s')
+            return reply(calls=[call()])
+        room, routes = two_hosts('c2b')
+        r = runner.Runner(room, 'ARCH', real_complete(lim, chat_fake))
+        timer = threading.Timer(5, r.stop.set)         # guard: the wait of 30 s the host asked would end here, as a 'stopped'
+        timer.daemon = True
+        timer.start()
+        got = step_error(r, room)
+        timer.cancel()
+        ok('C2 a host that asks 30 s while another is free: the error comes at once, the host is out for that long, no wait',
+           got is not None and got.kind == 'rate_limit' and got.retry_after == 30.0 and lim.is_out('open_router', 'x/open_router') and not r.stop.is_set(),
+           (got and got.kind, r.stop.is_set()))
+        r.fail(runner.roles(room)['ARCH'], got)
+        real = with_tool(lambda c: 'nothing new')
+        try:
+            r.step(runner.roles(room)['ARCH'])
+        finally:
+            runner.run_tool = real
+        role = runner.roles(room)['ARCH']
+        ok('C2 the role went to the other host and its next step ran there', role['route']['adapter'] == 'kilo' and asked == ['open_router', 'kilo'], (role['route']['adapter'], asked))
+    attempt('C2 the check ran', c2)
+
+if section('s4'):
+    def s4():
+        if not LAYER:
+            print('SKIP S4 needs the provider layer of q137 (the stall kind): run it on the merge')
+            return
+        seen, lim = [], limiter_mod.Limiter()
+
+        def chat_fake(provider, model, msgs, **kw):
+            seen.append((provider, kw.get('stall')))
+            if provider == 'open_router':
+                raise errors.ProviderError('stall', None, None, 'no byte after the stream opened')
+            return reply(calls=[call()])
+        room, routes = two_hosts('s4')
+        r = runner.Runner(room, 'ARCH', real_complete(lim, chat_fake))
+        got = step_error(r, room)
+        ok('S4 a role with another host asks for the stall control: the stream is left when it says nothing', seen[:1] == [('open_router', runner.STALL)], seen)
+        r.fail(runner.roles(room)['ARCH'], got)
+        role = runner.roles(room)['ARCH']
+        ok('S4 a stalled stream changes host, with the usual notice',
+           role['route']['adapter'] == 'kilo' and role['state'] == 'switch' and say_of(room, 'ARCH', 'change of door open_router'), (role['route']['adapter'], role['state']))
+        solo, routes = two_hosts('s4solo', hosts=1)
+        seen.clear()
+        r = runner.Runner(solo, 'ARCH', real_complete(lim, chat_fake))
+        got = step_error(r, solo)
+        r.fail(runner.roles(solo)['ARCH'], got)
+        ok('S4 with no other host there is no stall control (the long wait of today stays), and a stall that comes anyway ends in "no tokens", not a loop',
+           seen == [('open_router', None)] and runner.roles(solo)['ARCH']['state'] == 'notokens', (seen, runner.roles(solo)['ARCH']['state']))
+    attempt('S4 the check ran', s4)
 
 print(f"\n{'ALL PASS' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)
