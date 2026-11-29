@@ -171,7 +171,7 @@ if section('s3'):
                 return reply('notes')
             mains.append(len(msgs))
             if len(mains) == 1:
-                raise errors.ProviderError('bad_request', 422, None, '')
+                raise errors.ProviderError('bad_request', 400, None, 'messages.3: tool message without a matching tool call')
             box['r'].stop.set()
             return reply(calls=[call()])
         try:
@@ -182,11 +182,21 @@ if section('s3'):
         ok('S3 after the handover the request goes through, on the same host: in service, and a later refusal gets its own handover',
            role['state'] == 'service' and role['route'] == routes[0] and len(notes) == 1 and len(mains) == 2 and not role.get('refused'),
            (role['state'], role['route']['adapter'], notes, mains, role.get('refused')))
-        ok('S3 request_refused: a 422, or a 400 that speaks of messages, parameters or a format; not one that says the host does not support something',
-           runner.request_refused(errors.ProviderError('bad_request', 422)) and runner.request_refused(errors.ProviderError('bad_request', 400, None, 'Invalid parameter: tools'))
-           and not runner.request_refused(errors.ProviderError('bad_request', 400, None, 'endpoint not enabled')) and not runner.request_refused(errors.ProviderError('auth', 401))
-           and not runner.request_refused(errors.ProviderError('bad_request', 400, None, 'Unsupported parameter: reasoning_effort'))
-           and not runner.request_refused(errors.ProviderError('bad_request', 400, None, 'this model does not support tool calling')), '')
+        pe = lambda body, status=400: runner.request_refused(errors.ProviderError('bad_request', status, None, body))
+        wrap = lambda msg, **more: json.dumps({'error': {'message': msg, 'type': 'invalid_request_error', 'param': 'messages', **more}})
+        ok('S3 request_refused: only the words of a request that is wrong, read from the message of the body (its type and keys say nothing):'
+           ' a tool message without its call, plain or in a JSON body, a named parameter',
+           pe('messages.3: tool message without a matching tool call') and pe(wrap('messages.3: tool message without a matching tool call'))
+           and pe("Invalid parameter: 'tools'") and pe(wrap("roles must alternate between user and assistant")), '')
+        ok('S3 request_refused: the four bodies of LEAD #70, every one an invalid_request_error with param messages, belong to the host: change host',
+           not any(pe(wrap(m)) for m in ('The model is temporarily disabled for maintenance', 'Developer instruction is too long for this deployment',
+                                         'Organization has been restricted'))
+           and not pe(json.dumps({'error': {'message': 'Provider returned error', 'code': 400, 'metadata': {'raw': 'invalid_request_error'}}}))
+           and not pe(wrap('Provider returned error')), '')
+        ok('S3 request_refused: not a 422 by itself, not an auth error, not one that says the host does not support or allow something',
+           not pe('', 422) and not runner.request_refused(errors.ProviderError('auth', 401)) and not pe('endpoint not enabled')
+           and not pe('Unsupported parameter: reasoning_effort') and not pe('this model does not support tool calling')
+           and not pe(wrap('messages.3: tool message without a matching tool call is not supported by this deployment')), '')
     attempt('S3 the check ran', s3_all)
 
 # ------------------------------------------------------------------------------------------------ S6: the same call again and again

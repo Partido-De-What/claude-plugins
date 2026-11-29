@@ -64,9 +64,13 @@ Write in {language}.'''
 START = 'Start: read the room with chat_read, then do your mission.'
 LOOP_NOTICE = ('You are repeating {name} with the same arguments and getting the same answer. Change what you do, '
                'or write in the room what blocks you.')
-# S3: what a 400 says when the request itself is wrong (the history, the parameters, the format): another host refuses the same request
-_REQUEST = re.compile(r'\bmessages?\b|\bparam(?:eter)?s?\b|malformed|invalid[_ ](?:request|argument|value|type|format)|\bformat\b|\bschema\b|'
-                      r'tool[_ ](?:call|use|result)|function[_ ]call|roles? must|must alternate|unexpected (?:field|key|property)|extra (?:fields?|inputs?)', re.I)
+# S3: what the message of a 400 says when the request itself is wrong (the history, the parameters, the schema): another host refuses the same
+# request. Only words that name the fault: the type (invalid_request_error) and the keys of the body (param: messages) are on every 400
+_REQUEST = re.compile(r'\bmessages?[\[.]\d+|tool[_ ](?:message|call|use|result)s?\b[^.\n]{0,60}\b(?:without|no (?:matching|corresponding)|preceding|must (?:be|follow)|missing)|'
+                      r'\b(?:without|no (?:matching|corresponding)|preceding|missing)\b[^.\n]{0,30}\btool[_ ](?:message|call|use|result)|tool_call_id\b|function[_ ]call turn|'
+                      r'roles? must alternate|must alternate|invalid[_ ](?:parameter|param|argument|schema)s?\s*[:\'"`]\s*\S|invalid (?:value|type) for [\'"`]?\w|'
+                      r'unknown (?:field|parameter)|unexpected (?:field|key|property)|extra (?:fields?|inputs?) not permitted|'
+                      r'\bschema\b[^.\n]{0,40}\b(?:invalid|not valid)|\b(?:invalid|malformed)\b[^.\n]{0,20}\bschema\b', re.I)
 _HOST_SIDE = re.compile(r"not supported|unsupported|(?:does not|doesn't) support|not enabled|not available|not allowed", re.I)
 HANDOVER = ('Your context is almost full and will be renewed. Write your handover for yourself, at most 300 words: your '
             'task and where it is, the decisions taken (with #n), the open points, the files and commands that matter. '
@@ -203,10 +207,33 @@ def tokens(messages):
     return (len(_ENC[0].encode(text, disallowed_special=())) if _ENC[0] else len(text) // 4) + IMAGE_TOKENS * images
 
 
+def said(detail):
+    """the message a host gave for its refusal: that of its JSON body (error.message), or the text itself when it is no JSON; '' when a JSON
+    has no message. The 500 characters of an error detail can cut the JSON: the first "message" is then read as it stands"""
+    try:
+        d = json.loads(detail)
+    except ValueError:
+        m = re.search(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)', detail)
+        return m[1] if m else detail
+    d = d.get('error', d) if isinstance(d, dict) else d
+    d = (d.get('message') or d.get('msg') or d.get('detail')) if isinstance(d, dict) else d
+    return d if isinstance(d, str) else ''
+
+
 def request_refused(e):
-    """S3: a 400 about the request itself (a 422, or words about messages, parameters or a format): another host refuses the same history.
-    Not when the host says it does not support or allow something: that one is the host's own, and another host may"""
-    return e.kind == 'bad_request' and not _HOST_SIDE.search(e.detail) and (e.status == 422 or bool(_REQUEST.search(e.detail)))
+    """S3: a 400 whose message names a fault of the request itself (a tool message without its call, messages[3], roles that must alternate, a
+    named parameter or schema): another host refuses the same history. Not when the host says it does not support or allow something: that
+    one is the host's own. In doubt the role changes host, as it did before"""
+    text = said(e.detail)
+    return e.kind == 'bad_request' and not _HOST_SIDE.search(text) and bool(_REQUEST.search(text))
+
+
+def request_refused(e):
+    """S3: a 400 whose message names a fault of the request itself (a tool message without its call, messages[3], roles that must alternate, a
+    named parameter or schema): another host refuses the same history. Not when the host says it does not support or allow something: that
+    one is the host's own. In doubt the role changes host, as it did before"""
+    text = said(e.detail)
+    return e.kind == 'bad_request' and not _HOST_SIDE.search(text) and bool(_REQUEST.search(text))
 
 
 # ------------------------------------------------------------------ the tools
