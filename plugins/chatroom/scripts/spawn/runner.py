@@ -229,14 +229,6 @@ def request_refused(e):
     return e.kind == 'bad_request' and not _HOST_SIDE.search(text) and bool(_REQUEST.search(text))
 
 
-def request_refused(e):
-    """S3: a 400 whose message names a fault of the request itself (a tool message without its call, messages[3], roles that must alternate, a
-    named parameter or schema): another host refuses the same history. Not when the host says it does not support or allow something: that
-    one is the host's own. In doubt the role changes host, as it did before"""
-    text = said(e.detail)
-    return e.kind == 'bad_request' and not _HOST_SIDE.search(text) and bool(_REQUEST.search(text))
-
-
 # ------------------------------------------------------------------ the tools
 def research_room(room):
     return room is not None and (Path(room.dir) / 'research' / 'contract.json').is_file()
