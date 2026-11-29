@@ -208,6 +208,33 @@ code, out = run(room, 'task', 'done', 'T1', '--as', 'A', '--proof', 'chat.py:263
 ok('hold-v the second done with the version it read goes through', code == 0 and 'done by A' in out, out)
 
 
+# ---------------------------------------------------------------- I16: the parts the notes name for a notebook state are the parts the notebook knows
+import re  # noqa: E402
+
+texts = {f'{lang} {key}': chat.tr(lang, key, minutes=30, k='A', ctx=200, when='10:00', n=3) for lang in ('en', 'it')
+         for key in ('chat.say.state_old', 'chat.say.state_old_none', 'chat.check.state_old', 'chat.check.state_none')}
+texts['mcp notebook'] = next(t['description'] for t in chat.MCP_TOOLS if t['name'] == 'notebook')
+bad = {}
+for where, text in texts.items():
+    m = re.search(r'state=true: (?:where you are now, as )?([^)]*?)\)', text) or re.search(r'state=true: ([^)]+)\)', text)
+    parts = [p.strip().split(' ')[0].rstrip(',') for p in (m[1] if m else '').split('|')]
+    if not m or any(p not in chat.STATE_PARTS for p in parts):
+        bad[where] = (m[1] if m else text[:120])
+ok('I16 every list of state parts in a note (en, it, the MCP tool) names parts that `notebook --state` knows', not bad, bad)
+
+
+# ---------------------------------------------------------------- I15: three `roster` calls that each add an agent are no "remedy repeated by hand"
+room = new_room('i15', 'A,B,C,D')
+for who in 'ABC':
+    run(room, 'roster', f'{who}=agent{who}0000000001', '--as', 'LEAD')
+learn = [k for k, _ in chat.learn_checks(chat.Room(room)) if 'roster' in k]
+ok('I15 an agent added to the roster for the first time is the setup of the room, not a remedy: no lesson is asked for', not learn, learn)
+for i in range(3):
+    run(room, 'roster', f'A=agentA{i}000000009', '--as', 'LEAD')
+learn = [k for k, _ in chat.learn_checks(chat.Room(room)) if 'roster' in k]
+ok('I15 an address that is replaced three times (the remedy the check is for) still asks for one', learn, learn)
+
+
 # ---------------------------------------------------------------- N9 (QUOTA): the list of CLI commands of H7 took the name of the quick commands (smoke_13_d E2 was red)
 try:
     keys = [c['key'] for c in chat.command_list('en', modes=True)]

@@ -4026,7 +4026,7 @@ MCP_TOOLS = [
          'env': {'type': 'string', 'description': 'evaluate, queue with kind probe or explore: K=V,K2=V2, the environment of that run (registered in its line)'},
          'for': {'type': 'string', 'description': 'hold: a participant to reserve the next GPU turn for (or another room, for a window)'},
          'json': {'description': 'propose-idea, direction, verdict: the object'}}}},
-    {'name': 'notebook', 'description': 'Your own notes, which survive a compacted context: with text adds a line (rule=true: a rule kept word for word and shown first; state=true: where you are now, as goal | done | files | pending | next, replacing the previous state), without reads them; read it first after a compaction.',
+    {'name': 'notebook', 'description': 'Your own notes, which survive a compacted context: with text adds a line (rule=true: a rule kept word for word and shown first; state=true: where you are now, as goal | done | doing | files | next, replacing the previous state), without reads them; read it first after a compaction.',
      'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string'}, 'rule': {'type': 'boolean'}, 'state': {'type': 'boolean'}}}},
     {'name': 'check', 'description': 'What is going wrong in the room: tasks closed without proof or with gaps, one file in two '
                                      'statuses, tags left unanswered, a status repeated or stalled, a vote flipped without evidence, '
@@ -7248,8 +7248,11 @@ def _main():
                         write_atomic(room.dir / 'viewer.exit', f"{time.strftime('%Y-%m-%d %H:%M:%S')} {type(exc).__name__}: {exc}")
                     raise
             else:
+                known = set(room.roster()) if a.command == 'roster' else set()
                 out = commands[a.command](room, a)
-            if a.command in LEAD_ACTS:                    # a remedy by hand: the harness learns from how often it is needed
+            if a.command in LEAD_ACTS and not (a.command == 'roster' and not any(p.partition('=')[0] in known for p in a.pairs)):
+                # a remedy by hand: the harness learns from how often it is needed. A roster call that only adds names is the room's
+                # setup, not a remedy (three agents added one by one asked for a lesson, I15)
                 note_event(room, 'lead', a.command, getattr(a, 'name', None) or '', detail=' '.join(getattr(a, 'pairs', None) or [])[:120])
             return out
     except ValueError as exc:
