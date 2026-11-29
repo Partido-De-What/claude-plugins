@@ -147,6 +147,7 @@
  "chat.say.cmd_task.lesson_refused": "il task è chiuso; la lezione non è stata tenuta: {exc}",
  "chat.err.done.belongs_to_only_they": "{id} è di {owner}: solo {owner} lo chiude",
  "chat.err.done.is_checked_where_its": "{id} si verifica dove sta il suo lavoro: chiudilo dalla tua shell, nel tuo worktree (chat.py task done {id} ...), o chiedi al LEAD di dare al task un --cwd",
+ "chat.err.done.where_not_a_folder": "where= non è una cartella: {where}. Non è stato fatto niente: dai la cartella dove stanno i file dichiarati, oppure toglilo.",
  "chat.err.fill_prompt.is_not_a_participant": "{name} non è un partecipante di questa stanza: aggiungilo prima (chat.py add --participants {name})",
  "chat.err.fill_prompt.no_template_in_the": "nessun template {v1} tra quelli del plugin",
  "chat.err.fill_prompt.the_template_has_fields": "il template {template} ha campi che nessuno riempie: {left}",

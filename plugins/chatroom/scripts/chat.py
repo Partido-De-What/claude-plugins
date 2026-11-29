@@ -1485,6 +1485,15 @@ class Room:
         return (m.get('from') in users or tags(text, name) or tags_everyone(text)
                 or (m.get('kind') not in (IDLE, *STATUS_KINDS) and broadcast(text)))
 
+    def banner_off(self, m, reader):
+        """no "answer it first" banner for the reader on a message that tags only others, or that the reader already answered (a later
+        message of theirs names it: a reply carries ↪ #n)"""
+        text = m.get('text', '')
+        if reader and re.search(r'(?<![\w.])@\w', text) and not (tags(text, reader) or tags_everyone(text)):
+            return True
+        return bool(reader) and any(x['from'] == reader and x['n'] > m['n'] and re.search(rf'(?<![\w#])#{m["n"]}\b', x.get('text', ''))
+                                    for x in self.messages())
+
     def show(self, items, reader=None):
         users = self.user_names()
         leads = set(self.config().get('self_names', []))
@@ -1498,10 +1507,8 @@ class Room:
                    else say('chat.word.room_setup') if kind in SETUP_KINDS else ' [STATUS]' if kind in STATUS_KINDS else ' [AUTO]' if kind == AUTO else '')
             if kind in SETUP_KINDS or kind in ('board', AUTO) or (reader and m['from'] == reader):
                 pass                          # no banner: it asks nothing of the agents (a board line), or it is the reader's own (2)
-            elif m['from'] in leads:  # the lead is not the user: own banner, same priority
-                print(say('chat.say.show.message_from_the_lead'))
-            elif m['from'] in users:
-                print(say('chat.say.show.message_from_the_user'))
+            elif (m['from'] in leads or m['from'] in users) and not self.banner_off(m, reader):
+                print(say('chat.say.show.message_from_the_lead') if m['from'] in leads else say('chat.say.show.message_from_the_user'))
             zone = time.strftime('%z', time.localtime(m['ts'])) if m.get('ts') else ''
             print(f"--- #{m['n']} {m['time']}{zone} {m['from']}{tag}:\n{short.get(m['n'], m['text'])}", flush=True)
             if m.get('doc'):
@@ -2613,11 +2620,14 @@ class Board:
             raise ValueError(say('chat.err.fn.no_task_you_can'))
         return self.change(fn)
 
-    def done(self, name, tid, proof='', force=False, gaps='', via_mcp=False):
+    def done(self, name, tid, proof='', force=False, gaps='', via_mcp=False, where=None):
         """close a task: with a proof that names an artifact (a command and its exit code, tests passed, file:line, #n,
         a hash, a path, a link), after its verify command exits 0 and its branch merges cleanly. The checks run before
-        the room's lock is taken: a long test never holds up the room"""
+        the room's lock is taken: a long test never holds up the room. where: the folder the declared files are in, for an
+        agent whose MCP server was not started in its worktree; with none, a task closed through MCP is not judged on files"""
         t = self.find(self.load(), tid)
+        if where and not Path(where).is_dir():
+            raise ValueError(say('chat.err.done.where_not_a_folder', where=where))
         if t['owner'] not in (None, name) and name not in self.room.user_names():   # 10: the lead may close a stopped agent's task, with its own proof
             raise ValueError(say('chat.err.done.belongs_to_only_they', id=t['id'], owner=t['owner']))
         if str(brief(self.room).get('ground') or '0') not in ('0', '') and not force and name not in self.room.user_names() \
@@ -2669,9 +2679,12 @@ class Board:
             if out and not force:
                 raise ValueError(say('chat.err.fn.has_pieces_still_lent', id=t['id'], out=', '.join(out)))
             t.update(owner=name, state='done', proof=proof[:PROOF_MAX], ts=time.time(), rule=2)   # rule 2: closed with an artifact
-            here = Path(t.get('cwd') or os.getcwd())
-            t['shas'] = {f: file_sha(here / f) for f in t['files'] if (here / f).is_file()}
-            missing = [f for f in t['files'] if not f.endswith('/') and not (here / f).exists()]
+            if where:
+                t['where'] = str(Path(where).resolve())
+            base = t.get('cwd') or t.get('where') or (None if via_mcp else os.getcwd())    # the MCP server's folder is not the agent's worktree: no folder, no verdict on its files
+            here = Path(base) if base else None
+            t['shas'] = {f: file_sha(here / f) for f in t['files'] if (here / f).is_file()} if here else {}
+            missing = [f for f in t['files'] if not f.endswith('/') and not (here / f).exists()] if here else []
             if gaps:
                 t['gaps'] = gaps[:PROOF_MAX]
             if extra:
@@ -3043,7 +3056,7 @@ def cmd_task(room, a):
     elif act == 'done' and rest:
         if getattr(a, 'lesson', None) and getattr(a, 'score', None) not in (1, 2, 3, 4, 5):
             sys.exit(say('chat.err.cmd_task.lesson_score'))
-        line = b.done(a.name, rest[0], a.proof or '', a.force, getattr(a, 'gaps', None) or '', getattr(a, 'mcp', False))
+        line = b.done(a.name, rest[0], a.proof or '', a.force, getattr(a, 'gaps', None) or '', getattr(a, 'mcp', False), getattr(a, 'where', None))
         if getattr(a, 'lesson', None):                # 3.7: the lesson proposed at the end of the task, with the case still at hand
             import argparse
             import lessons
@@ -3677,7 +3690,7 @@ def failures(room, now=None):
             out.append((f"noartifact:{t['id']}", say('chat.check.was_closed_by_with', id=t['id'], owner=t['owner'], proof=t['proof'][:80])))
         if t['state'] == 'done' and t.get('rule') == 2 and t.get('files') and not t.get('verify') and not t.get('merge_into'):
             said = (t.get('proof', '') + ' ' + t.get('gaps', '')).casefold()
-            where = t.get('cwd')
+            where = t.get('cwd') or t.get('where')
             unnamed = [] if PROOF_RUN.search(t.get('proof', '')) else [
                 f for f in t['files'] if Path(f.rstrip('/')).name.casefold() not in said and not f.endswith('.lock')
                 and (not (where or Path(f).is_absolute()) or Path(where or '.', f).exists())]    # no cwd, a relative path: it cannot be checked, so it counts
@@ -3689,7 +3702,7 @@ def failures(room, now=None):
         if t['state'] == 'done' and t.get('gaps') and not any(o['ts'] > t['ts'] and o['id'] != t['id'] and re.search(rf"\b{t['id']}\b", o['title'] + ' '.join(o['notes'])) for o in board['tasks']):
             out.append((f"gaps:{t['id']}", say('chat.check.is_closed_with_parts', id=t['id'], gaps=t['gaps'][:120])))
         for f, sha in (t.get('shas') or {}).items() if t['state'] == 'done' else ():
-            p = Path(t.get('cwd') or '.') / f
+            p = Path(t.get('cwd') or t.get('where') or '.') / f
             if p.is_file() and file_sha(p) != sha:     # the proof named this version
                 out.append((f"changed:{t['id']}:{f}:{file_sha(p)[:8]}", say('chat.check.changed_after_done', id=t['id'], f=f)))
     flips = {}
@@ -3955,7 +3968,8 @@ MCP_TOOLS = [
          'deps': {'type': 'array', 'items': {'type': 'string'}}, 'proof': {'type': 'string'}, 'to': {'type': 'string'},
          'note': {'type': 'string'}, 'force': {'type': 'boolean'}, 'scope': {'type': 'string'}, 'done_when': {'type': 'string'},
          'preview': {'type': 'string', 'description': 'amend: the task whose result is approved first (a costly task)'},
-         'expected_version': {'type': 'integer', 'description': 'the v<N> of the task on the board: refused if someone changed it since'}}}},
+         'expected_version': {'type': 'integer', 'description': 'the v<N> of the task on the board: refused if someone changed it since'},
+         'where': {'type': 'string', 'description': 'done: the folder your declared files are in (your worktree), when your session was not started there; without it the files are not checked'}}}},
     {'name': 'research', 'description': 'The research kernel, by role: view (what your role needs), expand (one record), evaluate '
                                         '(desc; kind, idea, of, seed), propose-idea (json), propose-evidence (text, source), curate, '
                                         'direction (json), conclude (id=worker, gate, trigger, text), verdict (phase, outcome, json), '
@@ -4095,6 +4109,7 @@ def mcp_call(room, name, tool, args, cancel=None, wait_cap=None):
                 ns.scope, ns.done_when, ns.expect_version = args.get('scope'), args.get('done_when'), args.get('expected_version')
                 ns.preview = args.get('preview')
                 ns.gaps, ns.touched, ns.verify, ns.cwd, ns.merge_into, ns.mcp = args.get('gaps'), args.get('touched'), None, None, None, True
+                ns.where = args.get('where')
                 cmd_task(room, ns)
             elif tool == 'research':
                 ns.pairs, ns.desc = [str(args.get('action', 'status'))], args.get('desc')
