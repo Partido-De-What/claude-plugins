@@ -20,6 +20,7 @@ In this order, when things go wrong:
    message tags the user, who picks the replacement on the Sostituisci card (replace()). Never a different model by itself.
 401/402/403 stop the role with a message (the key or the account needs the user)."""
 import copy
+import hashlib
 import json
 import os
 import re
@@ -35,7 +36,10 @@ CTX_SHARE, DEFAULT_CTX, MAX_TOKENS, WAIT, BRAKE, JOIN_READ, TURN = 0.8, 32768, 4
 REASONING_TOKENS = 12000     # a model that reasons spends max_tokens on it first: at 2500 Gemini gave 200 characters, Nemotron nothing; at 12000 whole answers
 # shortcut: one measure (118 KB did not end in 260 s on NVIDIA, 1/11), the tokens of input a host holds in time; a table when there are more
 HOST_INPUT = {'nvidia_nim': 25000}
-NAME = re.compile(r'[A-Z][A-Z0-9_]{1,19}\Z')
+LOOP_WINDOW, LOOP_REPEAT, WAITED = 10, 5, 5   # S6: one call seen more than 5 times in the last 10 is a loop; a call that took 5 s or more was a wait, not a burn of the quota
+MAX_HANDOVERS = 3       # S9: handovers in a row with no step that worked between them, then the role stops
+TAIL_TOKENS, TOOL_CUT = 20000, 1000    # S9: the tail a handover is written from (pi keeps about 20000), and what a tool answer keeps when the host said even that is too much
+NAME =re.compile(r'[A-Z][A-Z0-9_]{1,19}\Z')
 STATES = ('service', 'switch', 'notokens', 'stopped')
 SHELL = {'type': 'function', 'function': {'name': 'shell', 'description': 'Run a shell command in your own folder (120 s at most). '
                                                                           'Long output comes back compressed: chat_expand gives it whole.',
@@ -58,6 +62,11 @@ word when one word is enough; every fact said once. Keep all technical substance
 
 Write in {language}.'''
 START = 'Start: read the room with chat_read, then do your mission.'
+LOOP_NOTICE = ('You are repeating {name} with the same arguments and getting the same answer. Change what you do, '
+               'or write in the room what blocks you.')
+# S3: what a 400 says when the request itself is wrong (the history, the parameters, the format): another host refuses the same request
+_REQUEST = re.compile(r'\bmessages?\b|\bparam(?:eter)?s?\b|malformed|invalid[_ ](?:request|argument|value|type|format)|\bformat\b|\bschema\b|'
+                      r'tool[_ ](?:call|use|result)|function[_ ]call|roles? must|must alternate|unexpected (?:field|key|property)|extra (?:fields?|inputs?)', re.I)
 HANDOVER = ('Your context is almost full and will be renewed. Write your handover for yourself, at most 300 words: your '
             'task and where it is, the decisions taken (with #n), the open points, the files and commands that matter. '
             'Text only, no tool.')
@@ -66,12 +75,20 @@ TEXT = {  # shortcut: the room's own words for the notices, until the i18n pass 
            'notokens': '📟 {name} has no tokens left: every host of {model} is used up. @{user} pick the replacement (Sostituisci card).',
            'stopped': '⛔ {name} stopped: {kind} on {provider}. @{user} the key or the account needs you.',
            'replaced': '🔁 {name} now runs on {model} ({provider}).',
-           'handover': '🧳 {name}: context renewed from its handover.'},
+           'handover': '🧳 {name}: context renewed from its handover.',
+           'refused': '⛔ {name} stopped: {provider} refused the request itself ({detail}), and another host would refuse it too. @{user} the role\'s history or tools need a look.',
+           'loop': '⛔ {name} stopped: it repeats {tool} and gets the same answer. @{user} look at what it is stuck on.',
+           'handover_failed': '🧳 {name}: the handover failed ({kind}), its history stays as it is.',
+           'stuck': '⛔ {name} stopped: its context does not shrink ({n} handovers, none worked). @{user} the role needs a smaller task or a model with a bigger window.'},
     'it': {'switch': '🚪 {name}: cambio porta {old} → {new} (la cache del provider si perde)',
            'notokens': '📟 {name} senza token: tutte le strade di {model} sono esaurite. @{user} scegli il sostituto (scheda Sostituisci).',
            'stopped': '⛔ {name} fermo: {kind} su {provider}. @{user} la chiave o l\'account chiedono te.',
            'replaced': '🔁 {name} ora gira su {model} ({provider}).',
-           'handover': '🧳 {name}: contesto rinnovato dalle sue consegne.'}}
+           'handover': '🧳 {name}: contesto rinnovato dalle sue consegne.',
+           'refused': '⛔ {name} fermo: {provider} ha rifiutato la richiesta stessa ({detail}) e un altro host la rifiuterebbe uguale. @{user} guarda la cronologia o gli strumenti del ruolo.',
+           'loop': '⛔ {name} fermo: ripete {tool} e ottiene la stessa risposta. @{user} guarda dove è incastrato.',
+           'handover_failed': '🧳 {name}: handover non riuscito ({kind}), la cronologia resta com\'è.',
+           'stuck': '⛔ {name} fermo: il contesto non si accorcia ({n} handover, nessuno riuscito). @{user} serve un compito più piccolo o un modello con finestra più grande.'}}
 CAVEMAN_FACTOR = 1.5     # shortcut: caveman ultra cuts about 60% of an answer's tokens, so a role that wrote N saved ~1.5 N; an estimate, said so in /spawn.json
 RUNNERS = {}                                             # (room folder, name) -> Runner
 _RTK_SAVED = {}                                          # room folder -> (when, tokens): `rtk gain` asked at most every 30 s
@@ -185,6 +202,11 @@ def tokens(messages):
     return (len(_ENC[0].encode(text, disallowed_special=())) if _ENC[0] else len(text) // 4) + IMAGE_TOKENS * images
 
 
+def request_refused(e):
+    """S3: a 400 about the request itself (a 422, or words about messages, parameters or a format): another host refuses the same history"""
+    return e.kind == 'bad_request' and (e.status == 422 or bool(_REQUEST.search(e.detail)))
+
+
 # ------------------------------------------------------------------ the tools
 def research_room(room):
     return room is not None and (Path(room.dir) / 'research' / 'contract.json').is_file()
@@ -257,6 +279,8 @@ class Runner(threading.Thread):
         super().__init__(daemon=True, name=f'role-{name}')
         self.room, self.name, self.stop, self.wake = room, name, threading.Event(), threading.Event()
         self.complete = complete                          # tests give a fake one
+        self.known = None                                 # S8: (prompt tokens the host declared, messages it was given, its road) of the last answer
+        self.sigs, self.loops, self.quiet = deque(maxlen=LOOP_WINDOW), 0, 0     # S6: the last calls as signatures, the loops told, the calls since the last
 
     def _complete(self, *a, **kw):
         if self.complete:
@@ -339,6 +363,8 @@ class Runner(threading.Thread):
         while not self.stop.is_set() and not self.over():
             role = roles(self.room).get(self.name)
             if not role or role.get('state') in ('notokens', 'stopped'):
+                self.loops, self.known = 0, None                  # the user replaces it: its counts start again
+                self.sigs.clear()
                 self.wake.wait(5)
                 self.wake.clear()
                 continue
@@ -363,20 +389,29 @@ class Runner(threading.Thread):
         if q and q.get('quota') == 0:                     # the provider said this host's quota is over: change door before calling
             raise errors.ProviderError('quota', None, None, 'no quota left on this host (limiter)')
         h = self.history(role)
-        size, host = tokens(h), HOST_INPUT.get(role['route']['adapter'], 10 ** 12)
+        size, host = self.size(role, h), HOST_INPUT.get(role['route']['adapter'], 10 ** 12)
         if size > CTX_SHARE * (role['route'].get('ctx') or DEFAULT_CTX) or size > host:
             h = self.handover(role, h, full=size > host)
+        asked = len(h)
         r = self.call(role, h)
         used = role.get('usage') or {}
         u = r.get('usage') or {}
-        update(self.room, self.name, state='service', usage={'in': used.get('in', 0) + int(u.get('prompt_tokens') or 0),
-                                                             'out': used.get('out', 0) + int(u.get('completion_tokens') or 0),
-                                                             'cost': used.get('cost', 0) + float(u.get('cost') or 0)})
+        declared = int(u.get('prompt_tokens') or 0)
+        self.known = (declared, asked, self.road(role)) if declared > 0 else None
+        update(self.room, self.name, state='service', handovers=0, refused=0,        # a step that worked: the counts of S3 and S9 start again
+               usage={'in': used.get('in', 0) + declared, 'out': used.get('out', 0) + int(u.get('completion_tokens') or 0),
+                      'cost': used.get('cost', 0) + float(u.get('cost') or 0)})
         h.append(r['message'])
         if r['tool_calls']:
+            looped = ''
             for c in r['tool_calls']:
-                h.append({'role': 'tool', 'tool_call_id': c['id'], 'content': run_tool(self.room, role, c, self.stop)})
-        else:                                             # the turn is over: wait for the room, then go on with it
+                t0 = time.time()
+                out = run_tool(self.room, role, c, self.stop)
+                h.append({'role': 'tool', 'tool_call_id': c['id'], 'content': out})
+                looped = self.repeats(c, out, time.time() - t0) or looped
+            if looped:
+                h = self.loop(role, h, looped)
+        else:                                            # the turn is over: wait for the room, then go on with it
             import chat
             t0 = time.time()
             text, _ = chat.mcp_call(self.room, self.name, 'chat_wait', {'timeout': WAIT}, self.stop)
@@ -385,18 +420,93 @@ class Runner(threading.Thread):
                 self.stop.wait(BRAKE)
         self.save(h)
 
+    def road(self, role):
+        return f"{role['route']['adapter']}:{role['route']['model_id']}"
+
+    def size(self, role, h):
+        """S8: the context in tokens, from what the host declared for the last answer (its own count of what it was given) plus an
+        estimate of the messages added after it; with no declaration, or after a change of host or a handover, the estimate of all of it"""
+        k = self.known
+        if k and k[2] == self.road(role) and k[1] <= len(h):
+            return k[0] + tokens(h[k[1]:])
+        return tokens(h)
+
+    def repeats(self, call, out, secs):
+        """S6: the call as a signature (name, arguments in canonical JSON, and the result: the same call that gets a different
+        answer each time is no loop): the name of the tool when this signature is more than LOOP_REPEAT of the last LOOP_WINDOW calls.
+        A call that took WAITED seconds or more was a wait, which burns no quota"""
+        if secs >= WAITED:
+            return ''
+        f = call['function']
+        try:
+            args = json.dumps(json.loads(f['arguments'] or '{}'), sort_keys=True)
+        except ValueError:
+            args = f['arguments'] or ''
+        sig = hashlib.sha1('\0'.join((f['name'], args, out)).encode('utf-8', 'replace')).hexdigest()
+        self.sigs.append(sig)
+        self.quiet += 1
+        if self.quiet >= LOOP_WINDOW:                     # a whole window without a loop: the role changed road
+            self.loops = 0
+        return f['name'] if self.sigs.count(sig) > LOOP_REPEAT else ''
+
+    def loop(self, role, h, name):
+        """S6: the first time a role loops it is told, the second it hands over, the third it stops with the loop as the reason"""
+        self.loops += 1
+        self.sigs.clear()
+        self.quiet = 0
+        if self.loops == 1:
+            h.append({'role': 'user', 'content': LOOP_NOTICE.format(name=name)})
+        elif self.loops == 2:
+            h = self.handover(role, h)
+        else:
+            self.halt(role, 'loop', 'loop', tool=name)
+        return h
+
+    def halt(self, role, key, error, **fields):
+        """the role stops, with the reason and a message that tags the user"""
+        update(self.room, self.name, state='stopped', error=error)
+        self.room.append(self.name, _say(self.room, key, name=self.name, provider=role['route']['adapter'], **fields))
+
+    def tail(self, h, ctx, shrink=False):
+        """S9: the system message and the last messages that fit in TAIL_TOKENS (at most half of the window), counted in tokens, not
+        messages, and starting on a message that is not a tool answer (the provider refuses one without its call). shrink: half of
+        that, and each tool answer cut to TOOL_CUT characters (the second try, when the host said the first was too much)"""
+        limit = min(TAIL_TOKENS, ctx // 2) // (2 if shrink else 1)
+        out, used = [], 0
+        for m in reversed(h[1:]):
+            if shrink and m.get('role') == 'tool' and isinstance(m.get('content'), str) and len(m['content']) > TOOL_CUT:
+                m = {**m, 'content': m['content'][:TOOL_CUT] + ' ...[cut]'}
+            used += tokens([m])
+            if out and used > limit:
+                break
+            out.append(m)
+        out.reverse()
+        while out and out[0].get('role') == 'tool':
+            out.pop(0)
+        return [h[0]] + out
+
     def handover(self, role, h, full=False):
         """the role writes its handover, which goes to its notebook and starts the new history; full: the provider said
-        the context is full, so only the last messages are given to write it"""
+        the context is full, so only the last messages (a tail by tokens) are given to write it. S9: when the host says even that
+        is too much, once more with a shorter tail and the tool answers cut; if that fails too the history stays as it is
+        (h itself comes back), the room is told, and the handovers in a row are counted: fail stops the role after MAX_HANDOVERS"""
         import chat
-        if full or tokens(h) > (role['route'].get('ctx') or DEFAULT_CTX) * 0.95:
-            tail = h[-12:]
-            while tail and tail[0].get('role') == 'tool':  # a tool answer without its call is refused by the provider
-                tail = tail[1:]
-            short = [h[0]] + tail
-        else:
-            short = h
-        notes = self.call(role, short + [{'role': 'user', 'content': HANDOVER}], tools=False, max_tokens=1500)['text'].strip()
+        ctx = role['route'].get('ctx') or DEFAULT_CTX
+        update(self.room, self.name, handovers=((roles(self.room).get(self.name) or role).get('handovers') or 0) + 1)
+        self.known = None
+        big, notes = full or tokens(h) > ctx * 0.95, None
+        for shrink in (False, True):
+            short = self.tail(h, ctx, shrink) if big or shrink else h
+            try:
+                notes = self.call(role, short + [{'role': 'user', 'content': HANDOVER}], tools=False, max_tokens=1500)['text'].strip()
+                break
+            except errors.ProviderError as e:
+                if e.kind not in ('context', 'too_large'):
+                    raise
+                failed = e
+        if notes is None:
+            self.room.append(self.name, _say(self.room, 'handover_failed', name=self.name, kind=failed.kind), 'board')
+            return h
         chat.mcp_call(self.room, self.name, 'notebook', {'text': 'handover: ' + ' '.join(notes.split())[:1500]})
         update(self.room, self.name, handover=notes)
         chat.write_handoff(self.room, self.name, notes)
@@ -410,7 +520,18 @@ class Runner(threading.Thread):
         if e.action == 'none':                            # stopped while waiting: no fault of the host
             return
         if e.action == 'handover':
+            if (role.get('handovers') or 0) >= MAX_HANDOVERS:      # S9: the window does not hold this role whatever it writes
+                self.halt(role, 'stuck', 'context', n=role['handovers'])
+                return
             self.handover(role, self.history(role), full=True)
+            return
+        if request_refused(e):                                # S3 D3: another host would refuse the same request: one cleaning of the history, then stop
+            if not role.get('refused'):
+                update(self.room, self.name, refused=1)
+                h = self.history(role)
+                if self.handover(role, h, full=True) is not h:
+                    return
+            self.halt(role, 'refused', e.kind, detail=e.detail[:120])
             return
         if e.kind == 'no_output' and (role.get('max_tokens') or MAX_TOKENS) < REASONING_TOKENS:   # it thought until the budget ended, whatever the catalog says: again with more
             update(self.room, self.name, max_tokens=REASONING_TOKENS)
@@ -502,7 +623,7 @@ def replace(room, name, canonical, route, complete=None):
     route = route or best_route(room, canonical, name)
     if not route:
         raise ValueError('no free host of this model has a key')
-    role = update(room, name, canonical=canonical, route=route, tried=[], state='service', error=None)
+    role = update(room, name, canonical=canonical, route=route, tried=[], state='service', error=None, handovers=0, refused=0)
     room.update_config(profiles={name: {'model': route['model_id'][-24:]}})
     room.append(name, _say(room, 'replaced', name=name, model=canonical, provider=route['adapter']), 'board')
     start(room, name, complete)
