@@ -763,7 +763,7 @@ if section('q9'):
         ok('Q9 a question that fits leaves the answer the room of the minute: max_tokens is asked so, not refused and corrected', asked == [('groq', 8000 - tin)] and rows[0]['status'] == 'ok', (asked, tin))
         asked.clear()
         rows = sc.consult('short question', d / 'out3', [('', mk_model('D', ['groq']))], lambda h: True, fake, say=QUIET, mem=d / 'mem3.json')
-        ok('Q9 a short question is asked with the full output', asked == [('groq', sc.MAX_OUT)], asked)
+        ok('Q9 a short question leaves nearly the whole minute for the answer', asked == [('groq', 8000 - sc.estimate('short question'))], asked)
         asked.clear()
         rows = sc.consult(big, d / 'out4', [('', mk_model('E', ['cerebras']))], lambda h: True, fake, say=QUIET, mem=d / 'mem4.json')
         ok('Q9 a host with no known minute is not held back', asked == [('cerebras', sc.MAX_OUT)] and rows[0]['status'] == 'ok', asked)
