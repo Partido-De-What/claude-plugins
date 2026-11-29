@@ -138,7 +138,7 @@ if section('K8S'):                                                    # seal: a 
     c, o = run(room, 'research', 'amend', '--guard', 'nothing:min:5%', '--as', 'LEAD')
     c, o = run(room, 'research', 'seal', '--as', 'LEAD')
     ok('K8 seal refuses a guard the smoke run never printed', c != 0 and 'nothing' in o and state(room)['phase'] == 1, o)
-    c, o = run(room, 'research', 'amend', '--guard', 'mem:min:5%', '--as', 'LEAD')
+    c, o = run(room, 'research', 'amend', '--guard', 'nothing:off,mem:min:5%', '--as', 'LEAD')
     c, o = run(room, 'research', 'evaluate', '--kind', 'smoke', '--desc', 'smoke 2', '--as', 'W')
     c, o = run(room, 'research', 'seal', '--as', 'LEAD')
     ok('K8 seal passes once the smoke printed every guard', c == 0 and state(room)['phase'] == 2, o)

@@ -312,6 +312,21 @@ def parse_guards(text):
     return out
 
 
+def merge_guards(old, text):
+    """amend --guard: the given ones are added or replace the one of the same name, NAME:off removes one, the others stay
+    (one --guard once replaced the whole list without a word)"""
+    if isinstance(text, (list, tuple)):
+        text = ','.join(x or '' for x in text)
+    items = [x.strip() for x in (text or '').split(',') if x.strip()]
+    off = [x[:-4] for x in items if x.endswith(':off')]
+    missing = [n for n in off if n not in [g['name'] for g in old]]
+    if missing:
+        raise ValueError(say('kernel.merge_guards.no_guard', names=', '.join(missing), have=_guards_text(old)))
+    new = {g['name']: g for g in parse_guards([x for x in items if not x.endswith(':off')])}
+    kept = [new.pop(g['name'], g) for g in old if g['name'] not in off]
+    return kept + list(new.values())
+
+
 def _guard_limit(g, base):
     """the value a guard's median may not pass: the absolute one, or the baseline's moved by the tolerance; None when
     the guard is relative and the baseline never measured it"""
@@ -520,7 +535,7 @@ def amend(room, by, evaluate=None, budget_min=None, max_evals=None, result_file=
         raise ValueError(say('kernel.word.amend_needs_reason'))
     if guards is not None and st['best'] is not None:
         measured_g = (st.get('baseline') or {}).get('guards') or {}
-        new = [g['name'] for g in parse_guards(guards) if g['name'] not in measured_g and not g['tol'].startswith('abs=')]   # an absolute limit needs no baseline value
+        new = [g['name'] for g in merge_guards(c.get('guards', []), guards) if g['name'] not in measured_g and not g['tol'].startswith('abs=')]   # an absolute limit needs no baseline value
         if new:
             raise ValueError(say('kernel.word.guard_not_in_baseline', names=', '.join(new)))
     names = _info_check(info, reference, c.get('info', []))
@@ -543,7 +558,7 @@ def amend(room, by, evaluate=None, budget_min=None, max_evals=None, result_file=
         c['repeats'] = int(repeats)
         said.append(say('kernel.amend.median_of_measures', repeats=repeats))
     if guards is not None:
-        old_guards, c['guards'] = c.get('guards', []), parse_guards(guards)
+        old_guards, c['guards'] = c.get('guards', []), merge_guards(c.get('guards', []), guards)
         said.append(say('kernel.word.guards_changed', old=_guards_text(old_guards), new=_guards_text(c['guards'])))
     if min_gain is not None:
         if not re.fullmatch(r'\d+(\.\d+)?%?', str(min_gain)):
@@ -1427,7 +1442,8 @@ def _evaluate(room, name, desc, idea, kind, of, seed, extra_env=None, cls=None, 
         if not first and c['program'] not in tracked and wk.get('best'):
             raise ValueError(say('kernel._evaluate.is_the_same_as', program=c['program'], n=wk['best']['n']))
         program_sha = _sha(work / c['program'])
-        seen = next((p for p in wk.get('programs', []) if p['sha'] == program_sha), None)
+        earlier = {x['n'] for x in st['attempts'] if 'era' in x}      # runs before a reseal: another instrument, run it again
+        seen = next((p for p in wk.get('programs', []) if p['sha'] == program_sha and p['n'] not in earlier), None)
         if seen and not first:
             raise ValueError(say('kernel._evaluate.this_exact_program_already', n=seen['n']))
         if not first and phase == 2:                       # attempts go by rounds: a few, then results, search and a decision
@@ -2576,7 +2592,7 @@ def _descendants(pid):
     return {k: procs[k][0] for k in out}
 
 
-STRAY_IGNORE = {'sleep', 'find', 'head', 'cat', 'grep', 'sed', 'awk', 'sort', 'cut', 'tr', 'wc', 'ls', 'echo', 'date', 'git', 'conhost'}   # H3: a shell's short tools are not a server left behind
+STRAY_IGNORE = {'tail', 'tee', 'sleep', 'find', 'head', 'cat', 'grep', 'sed', 'awk', 'sort', 'cut', 'tr', 'wc', 'ls', 'echo', 'date', 'git', 'conhost'}   # H3: a shell's short tools are not a server left behind
 
 
 def _born(pid):
@@ -2629,7 +2645,8 @@ def _orphans_since(before, owner='', room=None):
     sysdir = os.path.normcase(os.environ.get('SystemRoot', r'C:\Windows'))
     mine = _room_pids(room) if room else {os.getpid()}
     return sorted(_stray_text(name, pid, owner) for pid, (name, pp) in processes().items()
-                  if pid not in seen and pid not in mine and name not in STRAY_IGNORE and not pid_alive(pp)
+                  if pid not in seen and pid not in mine and Path(name).stem.lower() not in STRAY_IGNORE and not pid_alive(pp)
+                  and time.time() - (_born(pid) or 0) > 10           # born just now: a pipe of the command that releases (tail, ssh)
                   and not os.path.normcase(paths.get(pid, sysdir)).startswith(sysdir))
 
 

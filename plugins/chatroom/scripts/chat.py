@@ -940,8 +940,9 @@ def print_alert(room, author, n, text, images=()):
     elif any(tags(text, k) for k in room.config().get('self_names', [])):
         print(say('chat.say.print_alert.alert_no_ping_needed'))
     elif untagged:
-        print(say('chat.say.print_alert.alert_no_ping_your', untagged=', '.join(untagged)))
-    else:
+        key = 'alert_others_later' if waiting else 'alert_no_ping_your'
+        print(say(f'chat.say.print_alert.{key}', untagged=', '.join(untagged)))
+    elif not waiting:
         print(say('chat.say.print_alert.alert_nobody_to_ping'))
     if asleep:
         names = ', '.join(say('chat.say.print_alert.idle_since', k=k, n=m["n"]) for k, m in asleep.items())
@@ -1845,6 +1846,14 @@ def release_all(room, name):
             out.append('device hold')
     except (OSError, ValueError):
         pass
+    if (room.dir / 'research' / 'state.json').is_file():
+        try:
+            import research
+            research._holdq_edit(room, lambda q: q.__setitem__(slice(None), [x for x in q if x['by'] != name]))
+            if 'device hold' in out:
+                research._hold_promote(room)
+        except (OSError, ValueError, KeyError):
+            pass
     if out:
         room.append(name, say('chat.say.released_on_leave', name=name, what=', '.join(out)), 'board')
     return out
@@ -5039,12 +5048,15 @@ def gate_says(cmd):
         return f'gate failed: {exc}'
 
 
-def watch_author(room, author, follow=True):
+def watch_author(room, author, follow=True, lead=None):
     """alerts --from NAME: wait for a message of NAME (another session of the lead, a worker) and print what it wrote, then end: the
     end is the wake, as for the relay. It keeps its own place (the first start is from now), so what it printed is not printed again"""
     cur = '_watch_' + author
     if not (room.dir / f'cursor_{cur}.txt').exists():
         room.set_cursor(cur, max((m['n'] for m in room.messages() if m['from'] == author), default=0))
+    else:   # a place left hours ago: what is older than ten minutes, or the lead already read, is not news
+        old = [m['n'] for m in room.messages() if m['from'] == author and time.time() - float(m.get('ts') or 0) > 600]
+        room.set_cursor(cur, max([room.cursor(cur), room.cursor(lead) if lead else 0, *old]))
     while True:
         items = room.messages()
         new = [m for m in items if m['from'] == author and m['n'] > room.cursor(cur)]
@@ -5063,13 +5075,15 @@ def cmd_alerts(room, a):
     with --messages also one WATCH line per real message, so the lead follows the room without reading it all. Each lead
     (--as) keeps its own place; the first time, what is older than ten minutes is not replayed"""
     if getattr(a, 'author', None):
-        return watch_author(room, a.author, a.follow)
+        return watch_author(room, a.author, a.follow, a.name)
     name, checked, last, shut_checked = '_alerts' + (f'_{a.name}' if a.name else ''), 0, None, 0
     beat_every, beat_at = int(getattr(a, 'heartbeat', None) or 0), time.time()   # --heartbeat N: a wake every N s, even on a quiet room
     quiet, said = {}, time.time()                     # the statuses since the last WATCH line, by author
     spoke, info = [], []                              # spoke: when lines that need the lead came; info: the others, held back
     stream = getattr(a, 'stream', False)
     until, fixed = getattr(a, 'until_line', False) or stream, getattr(a, 'batch', None)
+    if until:                                         # without --messages it delivered nothing for half an hour at a time
+        a.messages = True
     held, rush = [], []
     shown, queued, taken = [], [0], [0]                           # the lines given to out() since the last hand-over; the last message they carry
     relay_leads = [a.name] if a.name else room.config().get('self_names', [])[:1]   # the lead this relay speaks for: a message of another lead is news to it
@@ -5254,7 +5268,7 @@ def cmd_alerts(room, a):
                         text = say('chat.say.cmd_alerts.ctx_update', k=who) + ' ' + text
                     if who:
                         ctx_said[who] = key
-                    out(f'CHECK {text}', act=not key.startswith(INFO_CHECKS), flush=True)
+                    out(f'CHECK {text}', act=not key.startswith(INFO_CHECKS), urgent=key.startswith('lead:'), flush=True)
         # --until-line: its exit wakes the lead (a background shell, no 30-minute cap); --batch N: what comes within N s joins it
         if not a.follow:
             if until and (info or held):
@@ -6952,7 +6966,7 @@ def _main():
     p.add_argument('--build', help='research init/amend: a build command run before each measure, with its own time limit')
     p.add_argument('--build-min', dest='build_min', type=float, help='research init/amend: minutes a build may take')
     p.add_argument('--repeats', type=int, help='research init/amend: measures per run; the median counts')
-    p.add_argument('--guard', action='append', help='research init/amend: NAME:min|max:TOL (TOL a number, N%% or abs=X), repeatable or comma-separated: secondary numbers the evaluator prints, median against the baseline (abs=X: against X)')
+    p.add_argument('--guard', action='append', help='research init/amend: NAME:min|max:TOL (TOL a number, N%% or abs=X), repeatable or comma-separated (amend adds or replaces by name, NAME:off removes): secondary numbers the evaluator prints, median against the baseline (abs=X: against X)')
     p.add_argument('--minutes', type=float, help='research hold: how long the GPU is held; research wait: the longest it waits (default 60)')
     p.add_argument('--runs', type=int, help='research wait: returns when this many new runs are closed (or the queued list is finished)')
     p.add_argument('--provenance', dest='provenance', action='store_const', const=True, default=None,

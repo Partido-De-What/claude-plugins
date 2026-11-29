@@ -116,6 +116,23 @@ Fixes from a night research room that ran heavy GPU jobs for hours.
 - **Small ones.** `inbox.py --help` and unknown options behave; the lead's guide says `--until-tag` belongs to
   `inbox.py`; the doctor names the module missing for the spawn keys; `read --since #N` with nothing new says so.
 
+## 1.3.6
+
+From a night of a research room.
+
+- **`research amend --guard`** adds a guard or replaces the one of the same name; `NAME:off` removes one. Before, one
+  `--guard` replaced the whole list without a word.
+- **The relay always delivers.** `alerts --follow --stream` or `--until-line` without `--messages` delivered nothing:
+  they now include the messages and the checks. An agent that has waited for the lead for five minutes no longer waits
+  for the room's pace too.
+- **Research agents stay.** In an open research, a participant with a role (worker, auditor, searcher) is held between
+  two runs instead of ending its turn and being counted as gone.
+- **A stopped agent frees the GPU.** `TaskStop` releases its device hold, its locks and its place in the line.
+- **After a reseal** a program measured in the earlier era can be run again.
+- **`alerts --from NAME --follow`** waits for a new message instead of printing the ones of hours before.
+- **Small ones.** A message that tags agents in wait is no longer said to tag nobody; a pipe of the releasing command is
+  not listed as a leftover process; an Italian sentence of `lessons propose` reads right.
+
 ## What I did not do
 
 - The gate runs only on the timed wakes of the relay; messages that need the lead still wake it at once.

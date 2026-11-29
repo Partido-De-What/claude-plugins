@@ -85,6 +85,18 @@ def device_hold(room, name):
     return max(1, int(left_s // 60)) if h.get('by') == name and left_s > 0 else 0
 
 
+def research_role(room, name):
+    """a role of a research that is open (phases 1-5) and not paused: it has work until the final, even with nothing in hand
+    between two runs (its turn ended there and the room counted it gone)"""
+    import chat
+    c = chat.read_json(room.dir / 'research' / 'contract.json', {})
+    st = chat.read_json(room.dir / 'research' / 'state.json', {})
+    worker = (st.get('workers') or {}).get(name)
+    if not 1 <= int(st.get('phase') or 0) <= 5 or (worker or {}).get('paused'):
+        return False
+    return bool(worker) or any(name in (who or []) for who in (c.get('roles') or {}).values())
+
+
 def waits(room, name):
     """why this agent has to stay: it declared an idle (it waits for someone), holds a task, or has a run queued or going.
     '' when it has none: its work is finished, it reports and goes, and nothing keeps it. A shared lock it holds or queues
@@ -113,7 +125,7 @@ def waits(room, name):
             return 'run'
     except (OSError, ValueError):
         pass
-    return ''
+    return 'role' if research_role(room, name) else ''
 
 
 END_RE = re.compile(r'(?im)^\W*END\s*:\s*(completed|partial|blocked|error)\b(.*)$')
@@ -164,7 +176,7 @@ def handback(ev):
                                    'permissionDecisionReason': chat.say('chat.say.hold.report_later', why={
                                        'idle': chat.say('chat.say.hold.why_idle'), 'task': chat.say('chat.say.hold.why_task'),
                                        'run': chat.say('chat.say.hold.why_run'), 'hold': chat.say('chat.say.hold.why_hold'), 'pause': chat.say('chat.say.hold.why_pause'),
-                                       'lock': chat.say('chat.say.hold.why_lock'), 'lead': chat.say('chat.say.hold.why_lead')}[why])}}
+                                       'lock': chat.say('chat.say.hold.why_lock'), 'lead': chat.say('chat.say.hold.why_lead'), 'role': chat.say('chat.say.hold.why_role')}[why])}}
 
 
 def running_procs(room, name):
@@ -389,7 +401,7 @@ def _hold(room, aid, key, name, end, wait, poll):
                 pass
             return {'decision': 'block', 'reason': reason(room, name, new)}
         if time.time() >= end:
-            cap = None if why in ('run', 'hold', 'pause') else (chat.settings()['task_empty_max'] or TASK_EMPTY_MAX) if why in ('task', 'lead') else EMPTY_MAX   # a queued run of the kernel wakes it; a task holder stays longer (B1: it left with T6 "in corso"), and when it goes gone.json names its tasks and the relay tells the lead; the rest goes
+            cap = None if why in ('run', 'hold', 'pause') else (chat.settings()['task_empty_max'] or TASK_EMPTY_MAX) if why in ('task', 'lead', 'role') else EMPTY_MAX   # a queued run of the kernel wakes it; a task holder stays longer (B1: it left with T6 "in corso"), and when it goes gone.json names its tasks and the relay tells the lead; the rest goes
             if why in ('idle', 'lead') and demo_kept(room):
                 cap = None
             if cap and bump(room, f'empty_{name}') > cap:
@@ -404,9 +416,23 @@ def _hold(room, aid, key, name, end, wait, poll):
         time.sleep(poll)
 
 
+def stopped(ev):
+    """PostToolUse of TaskStop: a stopped agent runs no SubagentStop, so its GPU hold and locks stayed until they ran out"""
+    inp = ev.get('tool_input') or {}
+    key, name = find(str(inp.get('task_id') or inp.get('shell_id') or ''))
+    if key:
+        import chat
+        room = chat.Room(key)
+        chat.use(room.config().get('lang'))
+        left(room, name)
+
+
 def main():
     try:
         ev = json.load(sys.stdin)
+        if ev.get('tool_name') == 'TaskStop':
+            stopped(ev)
+            return 0
         got = handback(ev) if ev.get('tool_name') == 'SubagentHandback' else decide(ev)
     except Exception:                                 # a fault here never keeps an agent
         return 0

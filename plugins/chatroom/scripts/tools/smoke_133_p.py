@@ -69,11 +69,13 @@ checks = chat.failures(chat.Room(room))
 ok('P3 the lead gets a CHECK for it', any(k.startswith('heavy:') and 'exit 5' in t for k, t in checks), checks)
 c, o = run(None, 'heavy', 'list')
 ok('P3 heavy list shows the last exits', c == 0 and 'exit 5' in o and 'exit 0' in o, o)
-slow = subprocess.Popen([sys.executable, CHAT, 'heavy', '--', sys.executable, '-c', 'import time; time.sleep(4)'], env=dict(os.environ), cwd=str(BASE))
+slow = subprocess.Popen([sys.executable, CHAT, 'heavy', '--', sys.executable, '-c', 'import time; time.sleep(12)'], env=dict(os.environ), cwd=str(BASE))
 time.sleep(1.5)
 waiter = subprocess.Popen([sys.executable, CHAT, 'heavy', '--', sys.executable, '-c', 'print(1)'], env=dict(os.environ), cwd=str(BASE),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-time.sleep(1.5)
+end = time.time() + 20
+while not machine.queue() and time.time() < end:
+    time.sleep(0.1)
 q = machine.queue()
 c, o = run(None, 'heavy', 'pause', q[0]['id'] if q else 'x')
 ok('P3 a waiter can be paused', q and c == 0 and machine.queue()[0].get('paused'), (q, o))

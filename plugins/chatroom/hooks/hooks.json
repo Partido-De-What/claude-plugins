@@ -70,6 +70,16 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "TaskStop",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "py=$(command -v python || command -v python3) && exec \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/hold.py\""
+          }
+        ]
+      },
+      {
         "matcher": "Bash|Read",
         "hooks": [
           {

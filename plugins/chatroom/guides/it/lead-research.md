@@ -98,7 +98,8 @@ confronta la loro mediana con quella della baseline (un singolo campione a fredd
 più basso è meglio, come per `--direction`: una velocità è `max` (`--guard prefill_tps:max:3%`), una memoria `min`. `--guard` si ripete
 (una per guardia) e TOL può essere `abs=X`: la mediana non deve superare X, qualunque cosa abbia misurato la baseline
 (`--guard peak_mb:min:abs=9000`). `seal` rifiuta una guardia che l'ultima smoke non ha mai stampato. Il
-valutatore finale non viene controllato dalle guardie.
+valutatore finale non viene controllato dalle guardie. `amend --guard` aggiunge una guardia o sostituisce quella con lo
+stesso nome, `--guard NOME:off` ne toglie una; le altre restano.
 Una metrica che è un rapporto con un braccio di riferimento misurato nella stessa corsa nasconde un riferimento che
 deriva: stampa anche i valori assoluti ("NOME: valore") e nominali con `--info NOME,...` (e il braccio di riferimento con
 `--reference NOME`), a `init` o dopo con `amend`. Si registrano a ogni corsa, si mostrano sulla sua riga e in status, e
