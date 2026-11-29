@@ -30,8 +30,8 @@ from research import _params_b                            # noqa: E402  la tagli
 
 MAX_AGE = 12 * 3600
 FAST_TIMEOUT = 30
-NOT_CHAT = re.compile(r'embed|rerank|guard|safety|parse|lyria|reward|detector|nvclip|moderation|whisper|transcri|tts', re.I)   # #506 p.4
-ROUTE_KEYS = ('ctx', 'max_out', 'tools', 'reasoning', 'free', 'price_in', 'price_out', 'modalities')
+NOT_CHAT = re.compile(r'embed|rerank|guard|safety|parse|lyria|reward|detector|nvclip|moderation|whisper|transcri|tts|diffusion|solaria|bge-', re.I)   # #506 p.4
+ROUTE_KEYS = ('ctx', 'max_out', 'tools', 'reasoning', 'free', 'free_basis', 'price_in', 'price_out', 'modalities')
 
 
 def order(m):
@@ -186,6 +186,9 @@ def refresh(cat, provider_ids, list_models, now=None, force=False, progress=None
     models = {m['canonical']: m for m in cat['models']}
     baseline = 'paid_seen' not in cat                      # D9: la prima lettura fa da base: nessun modello pagato è "nuovo"
     paid = cat.setdefault('paid_seen', {})
+    from spawn.providers import catalog as providers
+    for m in models.values():                              # H5: a host that is not free any more loses the routes an older catalog kept
+        m['routes'] = [r for r in m['routes'] if not providers.not_free(r['adapter'])]
     for pid in provider_ids:
         st = cat['providers'].get(pid) or {}
         if not force and st.get('ok') and now - st.get('at', 0) < MAX_AGE:
@@ -220,6 +223,25 @@ def refresh(cat, provider_ids, list_models, now=None, force=False, progress=None
     cat['models'] = sorted((m for m in models.values() if m['routes']), key=order)
     cat['updated'] = now
     return cat
+
+
+def route_proof(m, r):
+    """H6: what the last REAL try of a route says, {'state': 'ok' | 'failed' | 'never', 'at', 'why'}. The ping a list read leaves
+    on a route is the latency of the list, not a try (no 'real'); a real ping and the model's probe are. 'never': only the
+    host's list says the model is free"""
+    p, t = r.get('ping') or {}, ((m.get('probe') or {}).get('tries') or {}).get(r.get('adapter'))
+    found = []
+    if p.get('real'):
+        found.append((float(p.get('at') or 0), 'ok' if p.get('ok') else 'failed', '' if p.get('ok') else 'ping'))
+    if t:
+        found.append((float((m.get('probe') or {}).get('at') or 0), 'ok' if t == 'ok' else 'failed', '' if t == 'ok' else str(t)))
+    at, state, why = max(found, default=(0.0, 'never', ''))
+    return {'state': state, 'at': at or None, 'why': why}
+
+
+def proof_rank(m, r):
+    """for a sort: 0 a route that answered a real try, 1 one never tried for real, 2 one whose last real try failed"""
+    return {'ok': 0, 'never': 1, 'failed': 2}[route_proof(m, r)['state']]
 
 
 def paid_new(cat, now=None):
@@ -350,7 +372,7 @@ def study(room_dir, lang='it'):
                         'models': sorted({m for gr in groups for m in gr['members']}), 'lines': [gr['line'] for gr in groups]})
     asked = {x for e in _studies(room_dir) if e.get('kind') == 'profiles' and not Path(e['out']).with_suffix('.done.json').exists()
              and not Path(e['out']).with_suffix('.bad.json').exists() for x in e['models']}
-    todo = {m['canonical']: [(r['adapter'], r['model_id']) for r in m['routes'] if r.get('free')] for m in cat['models']
+    todo = {m['canonical']: [(r['adapter'], r['model_id']) for r in m['routes'] if is_free(r)] for m in cat['models']
             if m['canonical'] not in asked and (not m.get('profile') or not (m['profile'].get('level_it') or m['profile'].get('again')))}
     # a profile for every model (what it is, status, level, free limits); one without a level is asked once more
     keys = list(todo)

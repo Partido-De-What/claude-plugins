@@ -54,15 +54,21 @@ def _quotas():
         return {}
 
 
+def _proof(m, r):
+    from spawn.catalog import catalog as c
+    return {**c.route_proof(m, r), 'basis': r.get('free_basis')}
+
+
 def _hosts(m, quotas):
     out = []
     for r in m.get('routes') or []:
-        if not r.get('free'):
+        if not c.is_free(r):
             continue
         q, ping = quotas.get(f"{r.get('adapter')}:{r.get('model_id')}") or {}, r.get('ping') or {}
         out.append({'adapter': r.get('adapter'), 'model_id': r.get('model_id'), 'ctx': r.get('ctx'), 'tools': r.get('tools'),
                     'ping_ms': ping.get('ms'), 'up': ping.get('ok'), 'quota': q.get('quota'), 'left': q.get('remaining_requests'),
-                    'limit': q.get('limit_requests'), 'reset_s': q.get('reset_s'), 'r429': q.get('recent_429'), 'down': bool(q.get('down'))})
+                    'limit': q.get('limit_requests'), 'reset_s': q.get('reset_s'), 'r429': q.get('recent_429'), 'down': bool(q.get('down')),
+                    'proof': _proof(m, r)})
     return out
 
 
@@ -132,17 +138,21 @@ def state(room):
     provs, ready = [], 0
     for pid, p in keys.status().items():
         ks = p.get('keys', [])
+        if p.get('not_free') and not ks:         # H5: a host that is not free any more and has no key saved is not listed
+            continue
         sts, saved = [k.get('state') for k in ks], any(k.get('why') == 'no_probe' for k in ks)
         st = ('ok' if 'verified' in sts else 'saved' if saved and 'rejected' not in sts else 'bad' if 'rejected' in sts
-              else 'skipped' if pid in skipped else 'none' if not ks else 'saved')
+              else 'skipped' if pid in skipped else 'ok' if p.get('nokey') and not p.get('not_free') else 'none' if not ks else 'saved')
         ready += st in ('ok', 'saved')
         provs.append({'id': pid, 'name': p.get('name', pid), 'offer': p.get('offer', ''), 'signup': p.get('signup', ''), 'state': st,
-                      'pkce': p.get('pkce'), 'extra': p.get('extra', []), 'can_verify': p.get('can_verify')})
+                      'pkce': p.get('pkce'), 'extra': p.get('extra', []), 'can_verify': p.get('can_verify'),
+                      'nokey': p.get('nokey'), 'not_free': p.get('not_free'), 'privacy': p.get('privacy'),
+                      'privacy_note': p.get('privacy_note'), 'unconfirmed': p.get('unconfirmed')})
     cat, quotas = c.load(), _quotas()
     if c.stale(cat) and time.time() - getattr(state, 'auto_at', 0) > 3600:     # a catalog a day old updates itself, once an hour at most
         state.auto_at = time.time()
         _update(room)
-    models = [m for m in cat.get('models', []) if any(r.get('free') for r in m.get('routes') or [])]
+    models = [m for m in cat.get('models', []) if any(c.is_free(r) for r in m.get('routes') or [])]
     lines = []
     for g in c.lines(models):
         row = _summary(g['newest'], quotas, lang)

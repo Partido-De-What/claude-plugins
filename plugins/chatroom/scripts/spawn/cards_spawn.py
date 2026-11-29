@@ -65,17 +65,29 @@ def prepare(keys_status, tools, skipped, full=False):
     """the setup card: every free provider (link, offer, key field, verify, skip), then Headroom and RTK; spawn starts
     only when every provider has a verified (or at least saved) key or was skipped, and Headroom and RTK are there.
     Short on a phone: the ready and the skipped ones in one line each, at most SHOWN to do unless full"""
-    rows, missing = [], 0
+    rows, missing, off = [], 0, []
+    priv = {k: say('spawn.prep.priv' + k.capitalize()) for k in ('logs', 'trains', 'staff', 'none')}
     for pid, p in keys_status.items():
+        if p.get('not_free'):                    # H5: never asked for a key; a key saved before stays listed, with the reason
+            if p.get('keys'):
+                off.append(f"{p.get('name', pid)} ({p['not_free']})")
+            continue
         states = [k.get('state') for k in p.get('keys', [])]
         saved = any(k.get('why') == 'no_probe' for k in p.get('keys', []))   # a provider with no key check: saved = configured
         state = ('ok' if 'verified' in states or (saved and 'rejected' not in states)
                  else 'warn' if states and 'rejected' not in states else 'bad' if states else 'wait')
+        if p.get('nokey') and not states:        # H1: a host that answers with no key is ready as it is
+            state = 'ok'
         if pid in skipped and state != 'ok':
             state, value = 'warn', say('spawn.prep.skipped')
         else:
-            value = p.get('offer', '') + (' · ' + say('spawn.prep.keys', n=len(states)) if states else '')
+            value = p.get('offer', '') + (' · ' + say('spawn.prep.keys', n=len(states)) if states else
+                                          ' · ' + say('spawn.prep.noKey') if p.get('nokey') else '')
             missing += state in ('bad', 'wait')
+        if p.get('privacy') in priv:             # H3: what the host does with the prompts, said before the key is pasted
+            value += ' · ' + say('spawn.prep.priv', text=p.get('privacy_note') or priv[p['privacy']])
+        if p.get('unconfirmed'):                 # what its pages do not say
+            value += ' · ' + say('spawn.prep.unconfirmed', why=p['unconfirmed'])
         row = {'key': pid, 'label': p.get('name', pid), 'value': value, 'state': state, 'link': p.get('signup', ''),
                'link_label': say('spawn.prep.signup')}
         if state != 'ok':
@@ -85,7 +97,7 @@ def prepare(keys_status, tools, skipped, full=False):
                              [{'id': 'save', 'label': say('spawn.prep.save')}] + \
                              ([] if pid in skipped else [{'id': 'skip', 'label': say('spawn.prep.skip'), 'confirm': say('spawn.prep.skipConfirm', name=p.get('name', pid))}])
         else:
-            row['actions'] = [{'id': 'check', 'label': say('spawn.prep.check')}]
+            row['actions'] = [] if p.get('nokey') and not states else [{'id': 'check', 'label': say('spawn.prep.check')}]
         rows.append(row)
     trows = [{'key': t, 'label': name, 'state': 'ok' if tools.get(t) else 'bad',
               'value': say('spawn.prep.toolOk') if tools.get(t) else say(f'spawn.prep.{t}Missing')}
@@ -97,7 +109,9 @@ def prepare(keys_status, tools, skipped, full=False):
     away = [r['label'] for r in rows if r['key'] in skipped and r['state'] != 'ok']
     todo = rows if full else [r for r in rows if r['state'] != 'ok' and r['key'] not in skipped]
     more = len(todo) - SHOWN if not full and len(todo) > SHOWN else 0
-    blocks = [{'t': 'text', 'text': say('spawn.prep.intro')}]
+    blocks = [{'t': 'text', 'text': say('spawn.prep.intro')}, {'t': 'text', 'text': say('spawn.prep.privGeneral')}]
+    if off:
+        blocks.append({'t': 'text', 'text': say('spawn.prep.notFree', names='; '.join(off))})
     if not full:
         blocks += [{'t': 'text', 'text': say(k, names=', '.join(v))} for k, v in (('spawn.prep.done', done), ('spawn.prep.away', away)) if v]
     blocks += [{'t': 'rows', 'rows': todo[:SHOWN] if more else todo}, {'t': 'rows', 'rows': trows},
@@ -116,7 +130,8 @@ def _best_route(m):
 
 
 def _free(m):
-    return any(r.get('free') for r in m.get('routes') or [])
+    from spawn.catalog import catalog as c
+    return any(c.is_free(r) for r in m.get('routes') or [])
 
 
 def _ctx(n):
@@ -201,8 +216,26 @@ def _score_line(s, gl, lang):
     return f"{s.get('source', '?')} · {s.get('date', '')} · {who}" + (f" · {b.get(lang) or b.get('en')}" if b else '')
 
 
+def _when(at, now=None):
+    """'12 min ago' / '3 h ago' / '2 d ago' for the time of the last real try of a route"""
+    s = max(0, (now or time.time()) - float(at or 0))
+    return say('previewv.agoMin', n=int(s // 60)) if s < 3600 else say('previewv.agoHour', n=int(s // 3600)) if s < 172800 else say('skillsv.agoDay', n=int(s // 86400))
+
+
+def route_proof_text(m, r, now=None):
+    """H6: (state, one line) on the last real try of a route, so a model only "free by the host's list" is seen as that"""
+    from spawn.catalog import catalog as c
+    pr = c.route_proof(m, r)
+    if pr['state'] == 'ok':
+        return pr['state'], say('spawn.sheet.proofOk', when=_when(pr['at'], now))
+    if pr['state'] == 'failed':
+        return pr['state'], say('spawn.sheet.proofFailed', why=pr['why'], when=_when(pr['at'], now))
+    return pr['state'], say('spawn.sheet.proofNever')
+
+
 def sheet(cat, canonical, lang='en'):
     """one model: its routes, its 10 strong points (🏆 when first), every score with source, date and who measured it"""
+    from spawn.catalog.catalog import is_free
     m = next((x for x in cat.get('models', []) if x.get('canonical') == canonical), None)
     if not m:
         raise ValueError(say('spawn.err.noModel', model=canonical))
@@ -210,10 +243,10 @@ def sheet(cat, canonical, lang='en'):
     quotas = _quotas()
     name = lambda bid: gl.get(bid, {}).get('name', bid)
     routes = [{'key': f"{r.get('adapter')}:{r.get('model_id')}", 'label': r.get('adapter', '?'),
-               'value': ' · '.join(x for x in [r.get('model_id', ''), say('spawn.sheet.free') if r.get('free') else '', 'ctx ' + _ctx(r.get('ctx')),
+               'value': ' · '.join(x for x in [r.get('model_id', ''), say('spawn.sheet.free') if is_free(r) else '', 'ctx ' + _ctx(r.get('ctx')),
                                                 say('spawn.sheet.tools') if r.get('tools') else '', f"{(r.get('ping') or {}).get('ms')} ms" if (r.get('ping') or {}).get('ms') else '',
-                                                _quota_text(quotas.get(f"{r.get('adapter')}:{r.get('model_id')}"))] if x),
-               'state': 'ok' if (r.get('ping') or {}).get('ok') else 'wait' if not r.get('ping') else 'bad'} for r in m.get('routes') or []]
+                                                _quota_text(quotas.get(f"{r.get('adapter')}:{r.get('model_id')}")), route_proof_text(m, r)[1]] if x),
+               'state': {'ok': 'ok', 'failed': 'bad', 'never': 'wait'}[route_proof_text(m, r)[0]]} for r in m.get('routes') or []]
     strong = [{'label': ('🏆 ' if s.get('trophy') else '') + name(s.get('bench')), 'value': s.get('value'),
                'note': ' · '.join(x for x in [(areas.get(s.get('area')) or {}).get(lang, s.get('area', '')),
                                              say('spawn.sheet.rank', rank=s.get('rank'), of=s.get('of')) if s.get('rank') else '',

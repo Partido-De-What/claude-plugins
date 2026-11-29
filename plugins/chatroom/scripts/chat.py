@@ -1772,6 +1772,8 @@ def cmd_init(room, a):
         room.append('LEAD', tr(lang_of(config), 'mode.ask'), 'choice')
     use(room.config().get('lang'))            # the room exists now: its language from here on
     print(say('chat.say.cmd_init.room_ready', dir=room.dir) + (say('chat.say.cmd_init.the_viewer_asks_the') if a.ask_mode else ''))
+    import features
+    print(features.index())                     # H7: nobody has to know the functions beforehand
     if a.ask_mode:
         print(say('chat.say.cmd_init.lead_when_the_choice')
               + Path(__file__).resolve().as_posix() + say('chat.say.cmd_init.guide_normal_research'))
@@ -3298,7 +3300,7 @@ def coverage_line(cat, has_key):
     """the line before a big round: how many models and routes, the providers skipped for no key and those that failed to read"""
     from spawn.catalog import catalog
     from spawn.providers import catalog as providers
-    c = catalog.coverage(cat, list(providers.FREE), has_key)
+    c = catalog.coverage(cat, providers.free_hosts(), has_key)
     line = say('spawn.coverage.line', models=c['models'], routes=c['routes'], read=len(c['read']))
     if c['no_key']:
         line += say('spawn.coverage.no_key', n=len(c['no_key']), names=', '.join(c['no_key']))
@@ -3398,17 +3400,28 @@ def cmd_spawn(room, a):
             print('\n'.join(sc.estimate_lines(sc.estimate_requests(picked, has_key, budget, (a.n or 10) if council else None, mem, a.retry_dead),
                                               budget, (a.n or 10) if council else None)))      # Q5: what the round would ask of each host
             return
-        arm = None
+        import threading
+        arms = []
         if a.claude:                                  # M11: the same question to Claude with web search, beside the free models
-            import threading
-            arm = threading.Thread(target=lambda: print(sc.claude_arm(sc.COUNCIL.format(n=a.n or 10, question=prompt) if council else prompt, out, a.claude)))
+            arms.append(threading.Thread(target=lambda: print(sc.claude_arm(sent, out, a.claude))))
+        if a.cli:                                     # H4: and to the official CLIs installed here, tools off, in an empty temp folder
+            from spawn import cli_arm
+            try:
+                names, notes = cli_arm.pick(a.cli)
+            except ValueError as exc:
+                sys.exit(str(exc))
+            for note in notes:
+                print(note)
+            if names:
+                arms.append(threading.Thread(target=lambda: cli_arm.run(names, sent, out)))
+        for arm in arms:
             arm.start()
         kw = dict(deadline=a.deadline, web=a.web, max_tokens=a.max_tokens, retry_dead=a.retry_dead, limiter=LIMITER, budget=budget, effort=a.effort or 'high')
         if council:
             sc.council(prompt, out, picked, has_key, complete, n=a.n or 10, **kw)
         else:
             sc.consult(prompt, out, picked, has_key, complete, retry_failed=a.retry_failed, **kw)
-        if arm:
+        for arm in arms:
             arm.join()
         return
     if a.pairs[:1] == ['refresh']:                    # D8: spawn refresh: the catalog from the terminal, one line per provider as it goes
@@ -3443,6 +3456,8 @@ def cmd_spawn(room, a):
     if a.pairs[:1] == ['status'] or any(m.get('text') == line for m in room.messages()):      # said once in the chat; the view has the rest
         return print(line)
     print(say('chat.say.posted', n=room.append(a.name or 'SPAWN', line, 'board')))
+    import features
+    print(features.index())                     # H7: consult and council are found here too
 
 
 def cmd_expand(room, a):
@@ -4180,7 +4195,8 @@ def cmd_mcp(room, a):
             res = {'protocolVersion': (msg.get('params') or {}).get('protocolVersion', '2025-06-18'),
                    'capabilities': {'tools': {}}, 'serverInfo': {'name': 'chatroom', 'version': '1'},
                    'instructions': who + 'Read with chat_read, take your task on the board before working, post statuses with '
-                                         'your percentage, and send the pings chat_post returns, when it returns any.'}
+                                         'your percentage, and send the pings chat_post returns, when it returns any. To see everything the plugin can do '
+                                         '(consult and council: one question to many free models) run: python "' + Path(__file__).resolve().as_posix() + '" help features'}
         elif method == 'tools/list':
             res = {'tools': MCP_TOOLS}
         elif method == 'tools/call':                  # in its own thread: a long wait of one agent never holds up the others
@@ -4588,7 +4604,7 @@ def room_agents_md(room):
 
 
 HOSTS = ('both', 'mcp', 'shell')
-HELP_TOPICS = ('shell', 'lock', 'lend', 'pictures', 'files', 'common', 'powershell', 'preview')
+HELP_TOPICS = ('features', 'shell', 'lock', 'lend', 'pictures', 'files', 'common', 'powershell', 'preview')
 
 
 def host_blocks(text, host='both'):
@@ -4811,6 +4827,9 @@ def cmd_help(room, a):
     topic = (a.pairs[0] if a.pairs else '').lower()
     if topic not in HELP_TOPICS:
         return print(say('chat.say.cmd_help.topics', topics=', '.join(HELP_TOPICS)))
+    if topic == 'features':                       # H7: what the plugin does, one line each (features.py)
+        import features
+        return print(features.index())
     name = a.name or 'NAME'
     if topic == 'shell':
         if name not in room.config().get('participants', []):
@@ -6898,6 +6917,14 @@ def cmd_serve(room, a):
         unregister()
 
 
+# every command; features.py (chat.py help features) must name each one, a test fails when it does not
+COMMANDS = ['init', 'config', 'roster', 'post', 'read', 'wait', 'status', 'transcript',
+            'serve', 'command', 'alerts', 'rooms', 'add', 'remove', 'task', 'board', 'check', 'notebook', 'mcp',
+            'helpers', 'brief', 'prompt', 'research', 'guide', 'retire', 'look', 'go', 'expand', 'spawn', 'delivered', 'doctor',
+            'recap', 'cost', 'heavy', 'rotate', 'vision', 'claims', 'lock', 'reopen', 'ack', 'deadline', 'group', 'append',
+            'help', 'lessons', 'preview', 'merge', 'procs', 'pause', 'resume', 'sources', 'close-steps']
+
+
 def main():
     try:
         return _main()
@@ -6922,11 +6949,7 @@ def _main():
         import manifest
         sys.exit(manifest.main(argv))
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('command', choices=['init', 'config', 'roster', 'post', 'read', 'wait', 'status', 'transcript',
-                                        'serve', 'command', 'alerts', 'rooms', 'add', 'remove', 'task', 'board', 'check', 'notebook', 'mcp',
-                                        'helpers', 'brief', 'prompt', 'research', 'guide', 'retire', 'look', 'go', 'expand', 'spawn', 'delivered', 'doctor',
-                                        'recap', 'cost', 'heavy', 'rotate', 'vision', 'claims', 'lock', 'reopen', 'ack', 'deadline', 'group', 'append',
-                                        'help', 'lessons', 'preview', 'merge', 'procs', 'pause', 'resume', 'sources', 'close-steps'])
+    p.add_argument('command', choices=COMMANDS)
     p.add_argument('pairs', nargs='*', help='roster: NAME=<agent ID or path> pairs; config: key=value pairs')
     p.add_argument('--room', default=os.environ.get('CHATROOM_DIR'))
     p.add_argument('--as', dest='name')
@@ -6954,6 +6977,7 @@ def _main():
     p.add_argument('--once', action='store_true', help='spawn consult/council: one request to one host for each model, no retry, no other host')
     p.add_argument('--budget', type=int, help='spawn consult/council: requests one question may send to the hosts, retries and corrections counted (5 by default)')
     p.add_argument('--effort', choices=('low', 'medium', 'high', 'xhigh', 'max'), help='spawn consult/council: the effort asked of the models (high by default)')
+    p.add_argument('--cli', help='spawn consult/council: ask the same of the installed official CLIs, tools off: NAMES (copilot,pi,codebuddy,qoder; kiro and cursor only when named) or all')
     p.add_argument('--n', type=int, help='spawn council: how many models must answer (10 by default)')
     p.add_argument('--clear', nargs='?', const='', help='spawn blocks: take the limiter blocks off (of one host, or all)')
     p.add_argument('--common', action='store_true',
@@ -7110,6 +7134,9 @@ def _main():
     a = p.parse_intermixed_args()        # roster and config pairs may come after the options
     if a.command == 'rooms':
         return cmd_rooms(None, a)
+    if a.command == 'help' and a.pairs[:1] == ['features'] and not a.room:   # H7: the index needs no room
+        import features
+        return print(features.index())
     if a.command == 'procs':                             # no room needed: what the plugin left running, on this machine
         try:
             return procs.command(a)

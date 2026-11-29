@@ -1,6 +1,6 @@
 ---
 name: spawn
-description: Bring agents that run on external free models (OpenRouter, NVIDIA NIM, Groq, Gemini and the other free providers) into a chat room, as roles that survive a change of model. Use when the user runs /spawn, asks for agents on free or external models, or for a spawn room. Without a room it opens a spawn room (the Hangar); inside a normal or research room it adds the roles there.
+description: Bring agents that run on external free models (OpenRouter, NVIDIA NIM, Groq, Gemini and the other free providers) into a chat room, as roles that survive a change of model. Use when the user runs /spawn, asks for agents on free or external models, or for a spawn room. Without a room it opens a spawn room (the Hangar); inside a normal or research room it adds the roles there. Also one question to every free model (spawn consult) and the council of the smartest N (spawn council).
 argument-hint: "[what the roles should do]"
 ---
 
@@ -66,7 +66,7 @@ wait. To tell a role something, tag it in the chat.
 ## 4b. One question to many models, and the council
 
 Without roles: `python "CHAT" spawn consult PROMPT.md OUT_DIR` asks every free model with a key the same question (options:
-`--web`, `--attach FILE`, `--per-host N`, `--stealth`, `--new-since YYYY-MM-DD`, `--claude MODEL`, `--retry-failed`, `--dry`
+`--web`, `--attach FILE`, `--per-host N`, `--stealth`, `--new-since YYYY-MM-DD`, `--claude MODEL`, `--cli NAMES|all` (the official coding CLIs installed and logged in here, tools off, in an empty temp folder; `kiro` and `cursor` only when named), `--retry-failed`, `--dry`
 to see the list first). `python "CHAT" spawn council "the user's situation" [OUT_DIR] [--n 10]` asks the N smartest for
 improvements, a constructive fact-check and ideas, replacing the ones that do not answer. Both take long (a model may think
 for an hour): run them as a background command and read `OUT_DIR/stato.json` for the live state, then the answer files.

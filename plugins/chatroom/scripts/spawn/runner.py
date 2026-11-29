@@ -127,10 +127,10 @@ def routes_of(canonical, cat=None, need=None):
     cat = cat or catalog.load()
     m = next((m for m in cat['models'] if m['canonical'] == canonical), None)
     tries = ((m or {}).get('probe') or {}).get('tries') or {}      # a host the probe found refusing (no credits, gone): never
-    rs = [r for r in (m or {}).get('routes', []) if r.get('free') and r.get('tools') is not False and tries.get(r['adapter']) not in catalog.DEAD
+    rs = [r for r in (m or {}).get('routes', []) if catalog.is_free(r) and r.get('tools') is not False and tries.get(r['adapter']) not in catalog.DEAD
           and (not need or need in (r.get('modalities') or []) or (r.get('vision') or {}).get('ok'))]
     fresh = lambda p: p if p and time.time() - float(p.get('at') or time.time()) < 86400 else {}   # a ping of last week says little
-    return sorted(rs, key=lambda r: (not fresh(r.get('ping')).get('ok'), fresh(r.get('ping')).get('ms') or 10 ** 6))
+    return sorted(rs, key=lambda r: (catalog.proof_rank(m or {}, r), not fresh(r.get('ping')).get('ok'), fresh(r.get('ping')).get('ms') or 10 ** 6))   # H6: a route that never answered for real goes last
 
 
 def best_route(room, canonical, name=None, exclude=()):
@@ -418,6 +418,8 @@ class Runner(threading.Thread):
         if e.model_gone and role.get('canonical'):    # end of life: this host is off the model's list
             from spawn.catalog import catalog
             catalog.mark_gone(role['canonical'], route['adapter'])
+        if e.kind == 'account' and e.hint(route['adapter']):      # Q7: what the user does about this host, said beside the change of host
+            self.room.append(self.name, e.hint(route['adapter']), 'board')
         if e.action in ('repair', 'resume'):              # a tool call or an answer that could not be mended: ask again
             h = self.history(role)
             h.append({'role': 'user', 'content': 'Your last answer was cut or its tool call arguments were broken: answer again.'})

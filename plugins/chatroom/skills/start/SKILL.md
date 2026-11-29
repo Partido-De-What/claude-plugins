@@ -1,6 +1,6 @@
 ---
 name: start
-description: Open a live chat and 3D office for the user's assistant alone or for several agents discussing a topic together. Includes message and tag listening, a live viewer, status updates and optional group discussions. Use when the user wants to talk to the assistant from the office, test office tags, or asks for a "council", "group chat", "shared room" or "swarm that talks". A viewer alone does not start message listening.
+description: Open a live chat and 3D office for the user's assistant alone or for several agents discussing a topic together. Includes message and tag listening, a live viewer, status updates and optional group discussions. Use when the user wants to talk to the assistant from the office, test office tags, or asks for a "council", "group chat", "shared room" or "swarm that talks". A viewer alone does not start message listening. One question to many free models (spawn consult, spawn council) and everything else the plugin does: chat.py help features.
 argument-hint: "[topic] [roles or number of agents]"
 ---
 

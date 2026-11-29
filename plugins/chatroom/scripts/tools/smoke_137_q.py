@@ -101,7 +101,7 @@ if section('q1') and hasattr(limiter, 'HostSlots'):
     def on_b():
         b_in.set()
         both.append(a_in.wait(20))
-    ta = threading.Thread(target=lambda: lim.run('cerebras', 'k', 'm', on_a))
+    ta = threading.Thread(target=lambda: lim.run('cohere', 'k', 'm', on_a))
     tb = threading.Thread(target=lambda: lim.run('sambanova', 'k', 'm', on_b))
     ta.start(), tb.start(), ta.join(40), tb.join(40)
     ok('Q1 two different hosts are in flight together', both == [True, True], both)
@@ -221,7 +221,7 @@ time.sleep(600)
 
     # the cap of a host: the user's word, the catalog's, the table, one
     limiter._CAPS[0] = 0
-    os.environ['CHATROOM_HOST_CAP'] = 'groq=3, cerebras = 2'
+    os.environ['CHATROOM_HOST_CAP'] = 'groq=3, cohere = 2'
     ok('Q1 the cap of a host is the user\'s: CHATROOM_HOST_CAP', limiter.host_cap('groq') == 3 and limiter.host_cap('gemini') == 1 and limiter.host_cap('nobody') == 1, limiter.host_cap('groq'))
     os.environ.pop('CHATROOM_HOST_CAP')
     limiter._CAPS[0] = 0
@@ -254,14 +254,14 @@ if section('q2') and hasattr(limiter, 'HostSlots'):
         user_turn = kw.pop('on_turn', None)
         kw['on_turn'] = lambda: (turned.append(provider), user_turn and user_turn())
         return recovery.complete(provider, model, msgs, key='k', limiter=lim, **kw)
-    models = [{'canonical': f'm{i}', 'name': f'm{i}', 'aa': 50 - i, 'routes': [{'adapter': h, 'model_id': f'm{i}', 'free': True} for h in ('groq', 'cerebras')]} for i in range(6)]
+    models = [{'canonical': f'm{i}', 'name': f'm{i}', 'aa': 50 - i, 'routes': [{'adapter': h, 'model_id': f'm{i}', 'free': True} for h in ('groq', 'cohere')]} for i in range(6)]
     cat = {'models': models, 'providers': {}}
     real_load, real_save = catalog.load, catalog.save
     catalog.load, catalog.save = lambda: cat, lambda c: None
     try:
         rows = catalog.ping(complete=complete, load_key=lambda a: True, workers=8)
         ok('Q2 ping of 6 models on 2 hosts, 8 workers: one in flight per host, every request had its turn first',
-           len(rows) == 12 and all(r['result'].startswith('ok') for r in rows) and fl.most == {'groq': 1, 'cerebras': 1}, (fl.most, [r['result'] for r in rows][:3]))
+           len(rows) == 12 and all(r['result'].startswith('ok') for r in rows) and fl.most == {'groq': 1, 'cohere': 1}, (fl.most, [r['result'] for r in rows][:3]))
         fl.most.clear()
         got = catalog.probe(complete=complete, workers=8)
         ok('Q2 probe of 6 models: one in flight per host', len(got) == 6 and all(v['ok'] for v in got.values()) and max(fl.most.values()) == 1, (fl.most, list(got.values())[:1]))
@@ -277,9 +277,9 @@ if section('q6'):
     A._mark_out('groq', 'k', 'm', errors.ProviderError('quota', 429, 3000, 'x'))
     seen_by_b = B.is_out('groq', 'm')
     n = A.clear()
-    B._mark_out('cerebras', 'k', 'm2', errors.ProviderError('quota', 429, 3000, 'y'))
+    B._mark_out('cohere', 'k', 'm2', errors.ProviderError('quota', 429, 3000, 'y'))
     ok('Q6.1 clear() of one process is not undone by another one writing the file', seen_by_b and n == 1 and not A.is_out('groq', 'm') and not B.is_out('groq', 'm')
-       and A.is_out('cerebras', 'm2'), (seen_by_b, n, A.blocks(), B.blocks()))
+       and A.is_out('cohere', 'm2'), (seen_by_b, n, A.blocks(), B.blocks()))
 
     # 2. two payments do not make every later error block the whole host
     lim = limiter.Limiter()
@@ -419,7 +419,7 @@ from spawn.catalog import catalog as ccat  # noqa: E402
 from spawn.providers import catalog as pcat, openai_compat, recovery  # noqa: E402
 
 LONG = 'answer ' * 120                                      # 840 characters: above consult.MIN_CHARS
-HOST_NAME = {urlparse(pcat.base_url(p)).hostname: p for p in ('groq', 'cerebras', 'mistral')}
+HOST_NAME = {urlparse(pcat.base_url(p)).hostname: p for p in ('groq', 'cohere', 'mistral')}
 QUIET = lambda *_: None  # noqa: E731
 
 
@@ -495,12 +495,12 @@ def dry_env():
     """what chat.py spawn consult --dry needs: a catalog of seven models on three hosts, a (fake) key for each in the temporary
     config dir, a room folder and a question file"""
     from spawn import keys as keystore
-    models = [mk_model(f'S{i}', ['groq'], aa=90 - i) for i in range(5)] + [mk_model('W1', ['cerebras'], aa=40), mk_model('W2', ['mistral'], aa=39)]
+    models = [mk_model(f'S{i}', ['groq'], aa=90 - i) for i in range(5)] + [mk_model('W1', ['cohere'], aa=40), mk_model('W2', ['mistral'], aa=39)]
     cat = ccat.load()
     cat['models'] = models
     ccat.save(cat)
     if not _DRY:
-        for h in ('groq', 'cerebras', 'mistral'):
+        for h in ('groq', 'cohere', 'mistral'):
             keystore.save(h, f'fake-key-{h}')
         (Path(CFG) / 'room').mkdir(exist_ok=True)
         (Path(CFG) / 'q.txt').write_text('a question', encoding='utf-8')
@@ -516,7 +516,7 @@ def chat_py(*args):
 
 
 STRONG = [mk_model(f'S{i}', ['groq'], aa=90 - i) for i in range(5)]
-WEAK = [mk_model('W1', ['cerebras'], aa=40), mk_model('W2', ['mistral'], aa=39), mk_model('W3', ['cerebras'], aa=38), mk_model('W4', ['mistral'], aa=37)]
+WEAK = [mk_model('W1', ['cohere'], aa=40), mk_model('W2', ['mistral'], aa=39), mk_model('W3', ['cohere'], aa=38), mk_model('W4', ['mistral'], aa=37)]
 
 # ------------------------------------------------------------------------------------------------ Q3: the hosts alternate
 if section('q3'):
@@ -531,7 +531,7 @@ if section('q3'):
         rows = sc.council('question', d / 'out', [('', m) for m in STRONG + WEAK], lambda h: True, fake, n=5, say=QUIET, mem=d / 'mem.json')
         done = {r['model'] for r in rows if r['status'] == 'ok'}
         ok('Q3 five strong models on one host: the council of 5 is answered', len(done) == 5, sorted(done))
-        ok('Q3 and it goes to more than one host: all three (1.3.6: the one of the strong five)', set(asked) == {'groq', 'cerebras', 'mistral'}, sorted(asked))
+        ok('Q3 and it goes to more than one host: all three (1.3.6: the one of the strong five)', set(asked) == {'groq', 'cohere', 'mistral'}, sorted(asked))
         ok('Q3 the host of the strong five is not given more than two of the five', asked.count('groq') <= 2, sorted(asked))
         ok('Q3 the smartest model is still asked', 'S0' in done, sorted(done))
         order, assigned = sc.spread([(i + 1, '', m) for i, m in enumerate(STRONG + WEAK)], lambda m: [m['routes'][0]['adapter']])
@@ -544,26 +544,26 @@ if section('q3'):
             with lock:
                 first.setdefault(mid.split('/')[1], host)
             return got()
-        two = [mk_model(f'T{i}', ['groq', 'cerebras'], aa=80 - i) for i in range(4)]
+        two = [mk_model(f'T{i}', ['groq', 'cohere'], aa=80 - i) for i in range(4)]
         sc.consult('question', d / 'out2', [('', m) for m in two], lambda h: True, fake2, say=QUIET, mem=d / 'mem2.json')
         per = {h: list(first.values()).count(h) for h in set(first.values())}
-        ok('Q3 consult: four models with two routes each go two to each host (1.3.6: four to the first)', per == {'groq': 2, 'cerebras': 2}, per)
-        # the route that answered before keeps its place: a model that answered on cerebras is asked there first
-        mem = {'routes': {'cerebras|cerebras/T0': {'ok': True, 'at': time.time()}}}
+        ok('Q3 consult: four models with two routes each go two to each host (1.3.6: four to the first)', per == {'groq': 2, 'cohere': 2}, per)
+        # the route that answered before keeps its place: a model that answered on cohere is asked there first
+        mem = {'routes': {'cohere|cohere/T0': {'ok': True, 'at': time.time()}}}
         rs, _ = sc.ranked(two[0], lambda h: True, mem['routes'])
-        ok('Q3 a route that answered before stays first, whatever the round gave', rs[0][1]['adapter'] == 'cerebras' and rs[0][0] == 0, rs)
+        ok('Q3 a route that answered before stays first, whatever the round gave', rs[0][1]['adapter'] == 'cohere' and rs[0][0] == 0, rs)
     attempt('Q3 the hosts alternate', q3)
     def q3_proof():
         # H6 of HOST: a route that answered a real try is asked before one never tried or one that failed (catalog.proof_rank, when the catalog has it)
         had = hasattr(ccat, 'proof_rank')
         old = getattr(ccat, 'proof_rank', None)
-        ccat.proof_rank = lambda m, r: {'groq': 2, 'cerebras': 1, 'mistral': 0}[r['adapter']]
+        ccat.proof_rank = lambda m, r: {'groq': 2, 'cohere': 1, 'mistral': 0}[r['adapter']]
         try:
-            m = mk_model('P', ['groq', 'cerebras', 'mistral'], aa=60)
+            m = mk_model('P', ['groq', 'cohere', 'mistral'], aa=60)
             rs, _ = sc.ranked(m, lambda h: True, {})
-            ok('Q3 consult: of routes of one class the one with the better proof is first, the failed one last', [r['adapter'] for _, r in rs] == ['mistral', 'cerebras', 'groq'], [r['adapter'] for _, r in rs])
+            ok('Q3 consult: of routes of one class the one with the better proof is first, the failed one last', [r['adapter'] for _, r in rs] == ['mistral', 'cohere', 'groq'], [r['adapter'] for _, r in rs])
             rs, _ = sc.ranked(m, lambda h: True, {}, pref='groq')
-            ok('Q3 the host the round gave the model stays first (the hosts take turns), the proof orders the rest', [r['adapter'] for _, r in rs] == ['groq', 'mistral', 'cerebras'], [r['adapter'] for _, r in rs])
+            ok('Q3 the host the round gave the model stays first (the hosts take turns), the proof orders the rest', [r['adapter'] for _, r in rs] == ['groq', 'mistral', 'cohere'], [r['adapter'] for _, r in rs])
             rs, _ = sc.ranked(m, lambda h: True, {'mistral|mistral/P': {'ok': False, 'kind': 'short', 'at': time.time()}})
             ok('Q3 and what this consult saw of a route comes before the proof of the catalog', [r['adapter'] for _, r in rs][-1] == 'mistral', [r['adapter'] for _, r in rs])
         finally:
@@ -571,8 +571,8 @@ if section('q3'):
                 ccat.proof_rank = old
             else:
                 del ccat.proof_rank
-        rs, _ = sc.ranked(mk_model('P', ['groq', 'cerebras']), lambda h: True, {})
-        ok('Q3 without a proof in the catalog the routes keep their order', [r['adapter'] for _, r in rs] == ['groq', 'cerebras'], [r['adapter'] for _, r in rs])
+        rs, _ = sc.ranked(mk_model('P', ['groq', 'cohere']), lambda h: True, {})
+        ok('Q3 without a proof in the catalog the routes keep their order', [r['adapter'] for _, r in rs] == ['groq', 'cohere'], [r['adapter'] for _, r in rs])
     attempt('Q3 the proof of a route', q3_proof)
 
 # ------------------------------------------------------------------------------------------------ Q4: one cap of requests per question
@@ -637,7 +637,7 @@ if section('q4'):
             kind, n, bud = direct(5, down)
             ok('Q4 a host that is down gets five requests, not ten', kind == 'budget' and n == 5 and bud.total == 5, (kind, n))
             # a whole consult: one model with three routes, all three down; the host counts what it really got
-            three = mk_model('M', ['groq', 'cerebras', 'mistral'], aa=80)
+            three = mk_model('M', ['groq', 'cohere', 'mistral'], aa=80)
             c, counts, lines, rows = run_consult(None, down, [three])
             ok('Q4 reference: with no cap the three routes get two requests each (attempts 2)', sum(counts.values()) == 6, counts)
             c, counts, lines, rows = run_consult(5, down, [three])
@@ -658,10 +658,10 @@ if section('q4'):
 # ------------------------------------------------------------------------------------------------ Q5: requests per host, before and after
 if section('q5'):
     def q5():
-        picked = [('', m) for m in STRONG + WEAK]                 # 5 on groq, 2 on cerebras, 2 on mistral
+        picked = [('', m) for m in STRONG + WEAK]                 # 5 on groq, 2 on cohere, 2 on mistral
         per = sc.estimate_requests(picked, lambda h: True, 5)
         ok('Q5 the estimate counts models and requests per host: groq 5 models, 5 to 25', per['groq'] == {'models': 5, 'lo': 5, 'hi': 25}, per)
-        ok('Q5 and the other hosts', per['cerebras'] == {'models': 2, 'lo': 2, 'hi': 10} and per['mistral'] == {'models': 2, 'lo': 2, 'hi': 10}, per)
+        ok('Q5 and the other hosts', per['cohere'] == {'models': 2, 'lo': 2, 'hi': 10} and per['mistral'] == {'models': 2, 'lo': 2, 'hi': 10}, per)
         lines = sc.estimate_lines(per, 5)
         text = chr(10).join(lines)
         ok('Q5 the lines say the host, its models and its requests', 'groq' in lines[1] and 'models 5' in lines[1] and 'requests 5 to 25' in lines[1], lines)
@@ -672,7 +672,7 @@ if section('q5'):
         ok('Q5 no cap: "no cap" instead of a number', 'no cap' in nocap[1] and 'no cap' in nocap[0], nocap)
         need = sc.estimate_lines(sc.estimate_requests(picked, lambda h: True, 5, need=5), 5, 5)
         ok('Q5 a council of 5 counts only the first 5 models, spread over the hosts, and says so', 'models 5' in need[-1] and 'hosts 3' in need[-1] and 'first 5' in need[0], need)
-        none = sc.estimate_requests([('', m) for m in STRONG], lambda h: h == 'cerebras', 5)
+        none = sc.estimate_requests([('', m) for m in STRONG], lambda h: h == 'cohere', 5)
         ok('Q5 a model with no route here is left out of the estimate', none == {}, none)
         # the same on the terminal: chat.py spawn consult --dry prints it
         rc, out = chat_py('--top', '20', '--dry', 'spawn', 'consult', 'QFILE', str(Path(CFG) / 'out'))
@@ -689,10 +689,10 @@ if section('q5'):
         try:
             def groq_down(host, body, n):
                 return httpx.Response(503, json={'error': {'message': 'The service is overloaded, try again'}}) if host == 'groq' else plain()
-            c, counts, lines, rows = run_consult(5, groq_down, [mk_model('M', ['groq', 'cerebras'], aa=80)])
+            c, counts, lines, rows = run_consult(5, groq_down, [mk_model('M', ['groq', 'cohere'], aa=80)])
             import i18n
-            want = i18n.say('spawn.consult.requests', hosts='groq 2, cerebras 1', n=3)
-            ok('Q5 the end of the round says the requests of each host: groq 2, cerebras 1, 3 in all', counts == {'groq': 2, 'cerebras': 1} and want in lines, (counts, lines[-2:]))
+            want = i18n.say('spawn.consult.requests', hosts='groq 2, cohere 1', n=3)
+            ok('Q5 the end of the round says the requests of each host: groq 2, cohere 1, 3 in all', counts == {'groq': 2, 'cohere': 1} and want in lines, (counts, lines[-2:]))
             ok('Q5 and the line is the host count, not a guess: the Consult says what the host got', c.requests == counts, (c.requests, counts))
             ok('Q5 and the estimate came before the table of answers', lines[0] == i18n.say('spawn.consult.est.head', n=5), lines[:2])
             # every model answers at once: the host got what the estimate said at least
@@ -708,20 +708,20 @@ if section('q8'):
     def q8():
         ok('Q8 a route marked not free comes back after a day', ccat.NOT_FREE_S == 86400)
         cat = ccat.load()
-        cat['models'] = [mk_model('X', ['groq', 'cerebras'])]
+        cat['models'] = [mk_model('X', ['groq', 'cohere'])]
         ccat.save(cat)
         t0 = time.time()
         ccat.mark_not_free('X', 'groq')
         routes = {r['adapter']: r for r in ccat.load()['models'][0]['routes']}
         g = routes['groq']
         ok('Q8 mark_not_free: free is false and the time is written', g['free'] is False and abs(g['not_free_at'] - t0) < 60, g)
-        ok('Q8 the other route is untouched', routes['cerebras']['free'] is True and 'not_free_at' not in routes['cerebras'])
+        ok('Q8 the other route is untouched', routes['cohere']['free'] is True and 'not_free_at' not in routes['cohere'])
         ok('Q8 a route marked not free is not free now', not ccat.is_free(g))
         ok('Q8 and it is free again after the day', ccat.is_free(g, now=g['not_free_at'] + ccat.NOT_FREE_S + 1) and not ccat.is_free(g, now=g['not_free_at'] + ccat.NOT_FREE_S - 60))
         ok('Q8 a route a list calls paid (no time) stays paid', not ccat.is_free({'adapter': 'x', 'free': False}) and not ccat.is_free({'adapter': 'x', 'free': False}, now=time.time() + 10 ** 9))
         has = lambda h: True  # noqa: E731
         m = {'canonical': 'X', 'routes': [{'adapter': 'groq', 'model_id': 'g/X', 'free': False, 'not_free_at': time.time() - ccat.NOT_FREE_S - 10},
-                                          {'adapter': 'cerebras', 'model_id': 'c/X', 'free': False, 'not_free_at': time.time() - 100}]}
+                                          {'adapter': 'cohere', 'model_id': 'c/X', 'free': False, 'not_free_at': time.time() - 100}]}
         ok('Q8 the consult tries the route again when its day has gone, not before', [r['adapter'] for r in sc._routes(m, has)] == ['groq'], sc._routes(m, has))
         fresh = {'canonical': 'Z', 'routes': [{'adapter': 'groq', 'model_id': 'g/Z', 'free': False, 'not_free_at': time.time() - 100}]}
         ok('Q8 the catalog pick leaves a model out while its only route is not free, and takes it back after the day',
@@ -770,9 +770,9 @@ if section('q9'):
             return got()
         d = tmp('q9')
         big = 'word ' * 5760                                        # 28800 characters: about 9000 tokens, more than a minute of groq
-        m = mk_model('B', ['groq', 'cerebras'], aa=70)
+        m = mk_model('B', ['groq', 'cohere'], aa=70)
         rows = sc.consult(big, d / 'out', [('', m)], lambda h: True, fake, say=QUIET, mem=d / 'mem.json')
-        ok('Q9 a question a host cannot take in a minute is not sent there, and it goes to the next route', [h for h, _ in asked] == ['cerebras'] and rows[0]['status'] == 'ok', (asked, rows[0]['tries']))
+        ok('Q9 a question a host cannot take in a minute is not sent there, and it goes to the next route', [h for h, _ in asked] == ['cohere'] and rows[0]['status'] == 'ok', (asked, rows[0]['tries']))
         ok('Q9 and says why', any(t['kind'] == 'too_large' and 'not sent' in t['detail'] and 'a minute' in t['detail'] for t in rows[0]['tries']), rows[0]['tries'])
         asked.clear()
         rows = sc.consult(big, d / 'out1', [('', mk_model('A', ['groq']))], lambda h: True, fake, say=QUIET, mem=d / 'mem1.json')
@@ -786,8 +786,8 @@ if section('q9'):
         rows = sc.consult('short question', d / 'out3', [('', mk_model('D', ['groq']))], lambda h: True, fake, say=QUIET, mem=d / 'mem3.json')
         ok('Q9 a short question leaves nearly the whole minute for the answer', asked == [('groq', 8000 - sc.estimate('short question'))], asked)
         asked.clear()
-        rows = sc.consult(big, d / 'out4', [('', mk_model('E', ['cerebras']))], lambda h: True, fake, say=QUIET, mem=d / 'mem4.json')
-        ok('Q9 a host with no known minute is not held back', asked == [('cerebras', sc.MAX_OUT)] and rows[0]['status'] == 'ok', asked)
+        rows = sc.consult(big, d / 'out4', [('', mk_model('E', ['cohere']))], lambda h: True, fake, say=QUIET, mem=d / 'mem4.json')
+        ok('Q9 a host with no known minute is not held back', asked == [('cohere', sc.MAX_OUT)] and rows[0]['status'] == 'ok', asked)
     attempt('Q9 tokens per minute', q9)
 
 # ------------------------------------------------------------------------------------------------ Q10: reasoning time, --effort, counters
