@@ -67,6 +67,7 @@ LOOP_NOTICE = ('You are repeating {name} with the same arguments and getting the
 # S3: what a 400 says when the request itself is wrong (the history, the parameters, the format): another host refuses the same request
 _REQUEST = re.compile(r'\bmessages?\b|\bparam(?:eter)?s?\b|malformed|invalid[_ ](?:request|argument|value|type|format)|\bformat\b|\bschema\b|'
                       r'tool[_ ](?:call|use|result)|function[_ ]call|roles? must|must alternate|unexpected (?:field|key|property)|extra (?:fields?|inputs?)', re.I)
+_HOST_SIDE = re.compile(r"not supported|unsupported|(?:does not|doesn't) support|not enabled|not available|not allowed", re.I)
 HANDOVER = ('Your context is almost full and will be renewed. Write your handover for yourself, at most 300 words: your '
             'task and where it is, the decisions taken (with #n), the open points, the files and commands that matter. '
             'Text only, no tool.')
@@ -203,8 +204,9 @@ def tokens(messages):
 
 
 def request_refused(e):
-    """S3: a 400 about the request itself (a 422, or words about messages, parameters or a format): another host refuses the same history"""
-    return e.kind == 'bad_request' and (e.status == 422 or bool(_REQUEST.search(e.detail)))
+    """S3: a 400 about the request itself (a 422, or words about messages, parameters or a format): another host refuses the same history.
+    Not when the host says it does not support or allow something: that one is the host's own, and another host may"""
+    return e.kind == 'bad_request' and not _HOST_SIDE.search(e.detail) and (e.status == 422 or bool(_REQUEST.search(e.detail)))
 
 
 # ------------------------------------------------------------------ the tools
@@ -457,6 +459,7 @@ class Runner(threading.Thread):
         if self.loops == 1:
             h.append({'role': 'user', 'content': LOOP_NOTICE.format(name=name)})
         elif self.loops == 2:
+            self.save(h)                                  # the step's answer and tool results stay if the handover raises
             h = self.handover(role, h)
         else:
             self.halt(role, 'loop', 'loop', tool=name)
