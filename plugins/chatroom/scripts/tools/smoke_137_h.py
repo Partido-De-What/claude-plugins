@@ -165,5 +165,29 @@ cat_ = {'models': [{**m, 'canonical': 'm', 'routes': [{**r, 'free': True, 'tools
 order = [r['adapter'] for r in runner.routes_of('m', cat=cat_)]
 ok('H6 routes_of: the route that answered first, the never tried next, the failed last', order == ['a', 'b', 'c', 'd'], order)
 
+# the sheet and the panel say what the last real try of each route was
+import time as _t  # noqa: E402
+now_ = _t.time()
+mm = {**m, 'canonical': 'm', 'routes': [{**r, 'free': True, 'model_id': 'm', 'free_basis': 'host'} for r in m['routes']]}
+sh = cards_spawn.sheet({'models': [mm]}, 'm')
+rr = [r for blk in sh['blocks'] if blk['t'] == 'rows' for r in blk['rows'] if r.get('key', '').endswith(':m')]
+vals = {r['label']: (r['state'], r['value']) for r in rr}
+ok('H6 the sheet: answered for real -> ok, never tried -> wait with its words, failed -> bad with the reason', vals['a'][0] == 'ok' and 'answered for real' in vals['a'][1], vals)
+ok('H6 the sheet words: "never tried for real" shows on route b, the reason shows on route c', 'never tried for real' in vals['b'][1] and vals['b'][0] == 'wait' and 'failed' in vals['c'][1] and vals['c'][0] == 'bad', vals)
+ok('H6 a route that answered a real try long ago says how long ago', 'ago' in cards_spawn.route_proof_text({'probe': {}}, {'adapter': 'x', 'ping': {'ok': True, 'real': True, 'at': now_ - 7200}}, now_)[1])
+
+from spawn import panel  # noqa: E402
+class _Room:                                     # the panel only asks a room for its config
+    dir = tempfile.mkdtemp()
+    config = staticmethod(lambda: {})
+
+
+for k_ in keys._stored('poolside'):             # no key left for it: the panel does not list it any more
+    keys.remove('poolside', k_['slot'])
+panel._update = lambda r, force=False: None      # a stale catalog must not start a real update here
+pst = panel.state(_Room())
+pp = {x['id']: x for x in pst['providers']} if isinstance(pst.get('providers'), list) else {}
+ok('H3 the panel lists OVHcloud as ready with no key, carries privacy, hides a not-free host without a key, keeps the one with a key', pp.get('ovhcloud', {}).get('state') == 'ok' and pp['ovhcloud'].get('nokey')
+   and pp['gemini']['privacy'] == 'staff' and 'poolside' not in pp and 'cerebras' in pp, {k: pp.get(k, {}).get('state') for k in ('ovhcloud', 'gemini', 'poolside', 'cerebras')})
 print(f'{"FAILED " + str(fails) if fails else "ALL PASSED"}', flush=True)
 sys.exit(1 if fails else 0)
