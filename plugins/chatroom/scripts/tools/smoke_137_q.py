@@ -454,7 +454,7 @@ def world(handler):
     """a client whose answers are made by handler(host, body, n), n = how many requests that host has had; and the count per host"""
     counts, lock = {}, threading.Lock()
     try:                                               # S1: what an earlier check taught the fake host is not carried over to this one
-        from spawn import lessons
+        from spawn import corrections as lessons
         lessons.clear()
     except ImportError:
         pass
@@ -864,7 +864,7 @@ if section('q1'):
 # ==== R2 BEGIN
 # ------------------------------------------------------------------------------------------------ round 2 (GIRO2): the calls to the hosts
 try:                                                       # a module of 1.3.7 round 2: absent in the baseline, so the S1 checks fail alone
-    from spawn import lessons as _lessons_mod
+    from spawn import corrections as _lessons_mod
 except ImportError:
     _lessons_mod = None
 limiter.BASE_DELAY, limiter.JITTER = 0.0, 0.0              # no pause between tries: a check counts requests, not seconds

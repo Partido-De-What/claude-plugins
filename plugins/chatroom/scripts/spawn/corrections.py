@@ -3,7 +3,7 @@
 A host that refuses stream_options, the reasoning fields, the reasoning carried in the history, or an output cap above its own costs one request
 more every time the corrected body is sent. The adapter corrects a refusal once; when the corrected body is answered it tells learn() what it
 dropped or cut, and the next body for that model on that host is built that way at once. A lesson is for one (adapter, model id) and is
-forgotten after TTL: a host changes. The file is <config>/chatroom/spawn/lessons.json, small, read at every call."""
+forgotten after TTL: a host changes. The file is <config>/chatroom/spawn/corrections.json, small, read at every call."""
 import json
 import threading
 import time
@@ -14,7 +14,7 @@ _LOCK = threading.Lock()
 
 def path():
     import layers
-    return layers.chatroom_dir() / 'spawn' / 'lessons.json'
+    return layers.chatroom_dir() / 'spawn' / 'corrections.json'
 
 
 def _load():
@@ -60,7 +60,7 @@ def clear():
 
 
 def _prova():
-    """python -m spawn.lessons"""
+    """python -m spawn.corrections"""
     import os
     import tempfile
     os.environ['CLAUDE_CONFIG_DIR'] = tempfile.mkdtemp(prefix='lessons_')

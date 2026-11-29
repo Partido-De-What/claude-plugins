@@ -23,7 +23,7 @@ import time
 
 import httpx
 
-from spawn import errors, lessons
+from spawn import errors, corrections
 from spawn.providers import catalog
 
 ATTRIBUTION = {'HTTP-Referer': 'https://github.com/ArtyomITA/claude-plugins', 'X-OpenRouter-Title': 'Chatroom (ArtyomITA)'}
@@ -444,7 +444,7 @@ def _learn(provider, model, learnt, body):
     mt = 'max_completion_tokens' if 'max_completion_tokens' in body else 'max_tokens'
     for name in learnt & set(LEARN):
         try:
-            lessons.learn(provider, model, name, body.get(mt) if name == 'cap' else True)
+            corrections.learn(provider, model, name, body.get(mt) if name == 'cap' else True)
         except Exception:                          # never lose an answer for a lesson
             pass
 
@@ -463,7 +463,7 @@ def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None,
         key, extra = k['key'], extra or k['extra']
     url = catalog.base_url(provider, extra).rstrip('/') + '/chat/completions'
     body, used = build_body(provider, model, messages, tools, max_tokens, effort, session_id), set()
-    body = apply_lessons(body, lessons.get(provider, model))      # S1: what the host refused before is not sent again
+    body = apply_lessons(body, corrections.get(provider, model))      # S1: what the host refused before is not sent again
     learnt = set()
     from spawn.limiter import LIMITER
     own = client is None
