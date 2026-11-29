@@ -223,6 +223,18 @@ for where, text in texts.items():
 ok('I16 every list of state parts in a note (en, it, the MCP tool) names parts that `notebook --state` knows', not bad, bad)
 
 
+# ---------------------------------------------------------------- I15: three `roster` calls that each add an agent are no "remedy repeated by hand"
+room = new_room('i15', 'A,B,C,D')
+for who in 'ABC':
+    run(room, 'roster', f'{who}=agent{who}0000000001', '--as', 'LEAD')
+learn = [k for k, _ in chat.learn_checks(chat.Room(room)) if 'roster' in k]
+ok('I15 an agent added to the roster for the first time is the setup of the room, not a remedy: no lesson is asked for', not learn, learn)
+for i in range(3):
+    run(room, 'roster', f'A=agentA{i}000000009', '--as', 'LEAD')
+learn = [k for k, _ in chat.learn_checks(chat.Room(room)) if 'roster' in k]
+ok('I15 an address that is replaced three times (the remedy the check is for) still asks for one', learn, learn)
+
+
 # ---------------------------------------------------------------- N9 (QUOTA): the list of CLI commands of H7 took the name of the quick commands (smoke_13_d E2 was red)
 try:
     keys = [c['key'] for c in chat.command_list('en', modes=True)]

@@ -7248,8 +7248,11 @@ def _main():
                         write_atomic(room.dir / 'viewer.exit', f"{time.strftime('%Y-%m-%d %H:%M:%S')} {type(exc).__name__}: {exc}")
                     raise
             else:
+                known = set(room.roster()) if a.command == 'roster' else set()
                 out = commands[a.command](room, a)
-            if a.command in LEAD_ACTS:                    # a remedy by hand: the harness learns from how often it is needed
+            if a.command in LEAD_ACTS and not (a.command == 'roster' and not any(p.partition('=')[0] in known for p in a.pairs)):
+                # a remedy by hand: the harness learns from how often it is needed. A roster call that only adds names is the room's
+                # setup, not a remedy (three agents added one by one asked for a lesson, I15)
                 note_event(room, 'lead', a.command, getattr(a, 'name', None) or '', detail=' '.join(getattr(a, 'pairs', None) or [])[:120])
             return out
     except ValueError as exc:
