@@ -453,6 +453,11 @@ def call_json(name, arguments):
 def world(handler):
     """a client whose answers are made by handler(host, body, n), n = how many requests that host has had; and the count per host"""
     counts, lock = {}, threading.Lock()
+    try:                                               # S1: what an earlier check taught the fake host is not carried over to this one
+        from spawn import lessons
+        lessons.clear()
+    except ImportError:
+        pass
 
     def route(request):
         host = HOST_NAME.get(request.url.host, '?')
@@ -564,7 +569,7 @@ if section('q3'):
             ok('Q3 consult: of routes of one class the one with the better proof is first, the failed one last', [r['adapter'] for _, r in rs] == ['mistral', 'cohere', 'groq'], [r['adapter'] for _, r in rs])
             rs, _ = sc.ranked(m, lambda h: True, {}, pref='groq')
             ok('Q3 the host the round gave the model stays first (the hosts take turns), the proof orders the rest', [r['adapter'] for _, r in rs] == ['groq', 'mistral', 'cohere'], [r['adapter'] for _, r in rs])
-            rs, _ = sc.ranked(m, lambda h: True, {'mistral|mistral/P': {'ok': False, 'kind': 'short', 'at': time.time()}})
+            rs, _ = sc.ranked(m, lambda h: True, {'mistral|mistral/P': {'ok': False, 'kind': 'upstream', 'at': time.time(), 'fails': [time.time()] * 3}})
             ok('Q3 and what this consult saw of a route comes before the proof of the catalog', [r['adapter'] for _, r in rs][-1] == 'mistral', [r['adapter'] for _, r in rs])
         finally:
             if had:
@@ -854,6 +859,479 @@ if section('q1'):
         limiter._CAPS[0] = 0
         ok('Q1 spawn caps groq default takes the setting off', rc == 0 and 'groq' not in limiter.user_caps() and limiter.host_cap('groq') == limiter.HOST_CAP.get('groq', limiter.DEFAULT_CAP), (rc, out[-200:], limiter.user_caps()))
     attempt('Q1 spawn caps', q1caps)
+
+
+# ==== R2 BEGIN
+# ------------------------------------------------------------------------------------------------ round 2 (GIRO2): the calls to the hosts
+try:                                                       # a module of 1.3.7 round 2: absent in the baseline, so the S1 checks fail alone
+    from spawn import lessons as _lessons_mod
+except ImportError:
+    _lessons_mod = None
+limiter.BASE_DELAY, limiter.JITTER = 0.0, 0.0              # no pause between tries: a check counts requests, not seconds
+
+
+def run_guarded(fn, seconds=30):
+    """fn() in a thread that is left behind when it does not end in time: (result, ended). A check that would hang fails instead;
+    an exception of fn is raised here"""
+    box = []
+
+    def go():
+        try:
+            box.append((True, fn()))
+        except BaseException as exc:  # noqa: BLE001
+            box.append((False, exc))
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(seconds)
+    if box and not box[0][0]:
+        raise box[0][1]
+    return (box[0][1] if box else None), bool(box)
+
+
+def sse_chunk(delta=None, finish=None, usage=None):
+    d = {'choices': [{'delta': delta or {}, 'finish_reason': finish}]}
+    if usage:
+        d['usage'] = usage
+    return b'data: ' + json.dumps(d).encode() + b'\n\n'
+
+
+class Feed(httpx.SyncByteStream):
+    """a streamed body made by gen(closed): the connection the host holds open. closed is set when the client closes it, and the body then
+    fails to be read, as a socket does"""
+
+    def __init__(self, gen, closed=None):
+        self.gen, self.closed = gen, closed or threading.Event()
+
+    def __iter__(self):
+        for part in self.gen(self.closed):
+            if self.closed.is_set():
+                raise httpx.ReadError('the connection was closed')
+            yield part
+
+    def close(self):
+        self.closed.set()
+
+
+def sse(feed):
+    return httpx.Response(200, headers={'content-type': 'text/event-stream'}, stream=feed)
+
+
+USAGE = {'prompt_tokens': 5, 'completion_tokens': 40, 'total_tokens': 45}
+
+# ------------------------------------------------------------------------------------------------ C7, S7, C5: what the host's words mean
+if section('c7'):
+    def c7():
+        cl = errors.classify
+        e = cl(400, '{"error":{"code":"model_decommissioned","message":"The model has been decommissioned"}}')
+        ok('C7 a 400 that says the model was decommissioned is a model gone, not a bad request', e.kind == 'not_found' and e.model_gone and e.action == 'next_host', (e.kind, e.model_gone))
+        e = cl(400, 'The model `llama-3-70b` has been deprecated and is no longer available. Please migrate.')
+        ok('C7 "no longer available" on a 400 too', e.kind == 'not_found' and e.model_gone, e.kind)
+        e = cl(403, 'This model has been removed from the free plan catalogue')
+        ok('C7 and on a 403', e.kind == 'not_found', e.kind)
+        e = cl(400, 'API key not valid. Please pass a valid API key.')
+        ok('C7 a 400 that says the key is not valid is an auth problem', e.kind == 'auth' and e.action == 'stop', e.kind)
+        ok('C7 the Google code API_KEY_INVALID too', cl(400, '{"error":{"details":[{"reason":"API_KEY_INVALID"}]}}').kind == 'auth')
+        ok('C7 a 400 about max_tokens stays a bad request', cl(400, 'max_tokens is too large: 100000').kind == 'bad_request')
+        ok('C7 a deprecated parameter is not a retired model', cl(400, "The parameter 'functions' is deprecated, use 'tools'").kind == 'bad_request')
+        ok('C7 a 404 of a wrong address is still not a gone model', not cl(404, 'Not Found').model_gone)
+
+    attempt('C7 retired model, bad key', c7)
+
+    def s7():
+        cl = errors.classify
+        for host, text in (('google', 'The input token count (1196265) exceeds the maximum number of tokens allowed (1048575)'),
+                           ('xai', "This model's maximum prompt length is 131072 but the request contains 200017 tokens"),
+                           ('llama.cpp', 'the request exceeds the available context size (8192 tokens), try increasing it'),
+                           ('dashscope', 'Range of input length should be [1, 30720]'),
+                           ('copilot', 'prompt token count of 150000 exceeds the limit of 128000')):
+            ok(f'S7 {host}: an overflow in that host\'s words is a context error (handed over, not stopped)', cl(400, text).kind == 'context', cl(400, text).kind)
+        ok('S7 a throttling text that says "too many tokens" is still a rate limit', cl(429, 'ThrottlingException: Too many tokens, please wait before trying again').kind == 'rate_limit')
+        ok('S7 an overflow phrase inside a rate-limit text is not an overflow', cl(429, 'Rate limit reached: the input token count exceeds the maximum of this minute, retry in 5 s').kind != 'context')
+
+    attempt('S7 context in more words', s7)
+
+    def c5():
+        cl = errors.classify
+        e = cl(429, 'Too many concurrent requests')
+        ok('C5 "too many concurrent requests" is crowding: overloaded, retried in a second', e.kind == 'overloaded' and e.status == 429 and e.retry_after == 1.0 and e.action == 'retry', (e.kind, e.retry_after))
+        ok('C5 with a Retry-After the host\'s own wait is kept', cl(429, '{"error":"concurrent request limit reached"}', {'retry-after': '5'}).retry_after == 5.0)
+        ok('C5 a plain rate limit is still one', cl(429, '{"error": "Rate limit exceeded: too many requests per minute"}').kind == 'rate_limit')
+        ok('C5 a daily limit that says "concurrent" in passing is still the day\'s', cl(429, 'daily limit reached, concurrent or not').kind == 'quota')
+        slept = []
+        lim = limiter.Limiter(sleep=slept.append)
+        calls, during = [], []
+
+        def fn():
+            calls.append(1)
+            during.append(lim._lane('groq', 'k', 'm').failures)
+            if len(calls) < 3:
+                raise errors.classify(429, 'Too many concurrent requests')
+            return 'ok'
+        out = lim.run('groq', 'k', 'm', fn)
+        lane = lim._lane('groq', 'k', 'm')
+        ok('C5 the limiter retries it, the pace of the host is not halved and no episode of failures opens', out == 'ok' and len(calls) == 3 and lane.rpm == lane.base_rpm and during == [0, 0, 0] and not lane.slow_until, (calls, lane.rpm, lane.base_rpm, during))
+        ok('C5 and it waits a second each time, said to the sleeper (not a backoff that grows)', slept == [1.0, 1.0], slept)
+
+    attempt('C5 crowding is not a rate limit', c5)
+
+# ------------------------------------------------------------------------------------------------ C3: an error of the question does not stain the route
+if section('c3'):
+    def c3():
+        d = tmp('c3')
+        c = sc.Consult('q', d / 'out', lambda h: True, lambda *a, **k: got(), say=QUIET, mem=d / 'mem.json', limiter=limiter.Limiter())
+        m = mk_model('K', ['groq', 'cohere'], aa=70)
+        r = m['routes'][0]
+        cls = lambda: next(k for k, x in sc.ranked(m, lambda h: True, c.mem['routes'])[0] if x['adapter'] == 'groq')
+        ok('C3 a route never tried is class 1', cls() == 1)
+        for kind in ('too_large', 'context', 'bad_request', 'deadline', 'truncated', 'short', 'no_output'):
+            c.remember(r, ok=False, kind=kind, s=3)
+            ok(f'C3 a {kind} (the question\'s doing) does not put the route after the ones never tried', cls() == 1, cls())
+        c.remember(r, ok=True, chars=900, s=4, finish='stop')
+        ok('C3 a route that answered is class 0', cls() == 0)
+        c.remember(r, ok=False, kind='deadline', s=60)
+        ok('C3 and a deadline after that does not take its place away', cls() == 0, cls())
+        c.remember(r, ok=False, kind='upstream', s=1)
+        c.remember(r, ok=False, kind='timeout', s=1)
+        ok('C3 two failures of the route in a short time are not yet held against it', cls() == 0, cls())
+        c.remember(r, ok=False, kind='upstream', s=1)
+        ok('C3 the third in 15 minutes is: class 2, after the routes never tried', cls() == 2, cls())
+        c.remember(r, ok=True, chars=900, s=4, finish='stop')
+        ok('C3 an answer clears them', cls() == 0)
+        c.remember(r, ok=False, kind='upstream', s=1)
+        c.remember(r, ok=False, kind='upstream', s=1)
+        c.mem['routes']['groq|groq/K']['fails'] = [time.time() - 3600, time.time() - 3500]       # an hour ago: forgotten
+        c.remember(r, ok=False, kind='upstream', s=1)
+        ok('C3 failures older than the window do not add up', cls() != 2, cls())
+        c.remember(r, ok=False, kind='auth', s=1)
+        ok('C3 a refusal of the key is the route\'s, at once', cls() == 2, cls())
+        # the whole path: a host that says "context length exceeded" to a long question leaves its route where it was
+        def long_q(host, body, n):
+            return httpx.Response(400, json={'error': {'code': 'context_length_exceeded', 'message': 'too long'}})
+        c2, counts, lines, rows = run_consult(5, long_q, [mk_model('L', ['groq'], aa=80)])
+        route = next(iter(c2.mem['routes'].values()))
+        k = next(k for k, x in sc.ranked(mk_model('L', ['groq'], aa=80), lambda h: True, c2.mem['routes'])[0])
+        ok('C3 a consult whose question the host called too long leaves its route in class 1 and says it was the question', k == 1 and route.get('scope') == 'question', (k, route))
+
+    attempt('C3 the question\'s errors', c3)
+
+# ------------------------------------------------------------------------------------------------ S2: a finished answer is not resumed
+if section('s2'):
+    def s2():
+        text = LONG
+
+        def cut_after_stop(host, body, n):
+            def gen(closed):
+                yield sse_chunk({'content': text}, 'stop')
+                raise httpx.ReadError('connection reset by peer')
+            return sse(Feed(gen))
+        client, counts = world(cut_after_stop)
+        r = recovery.complete('groq', 'm', [{'role': 'user', 'content': 'hi'}], key='k', client=client, limiter=limiter.Limiter(), budget=limiter.Budget(5), max_tokens=100)
+        ok('S2 the connection falls after the stop reason: the answer is whole, from one request', r['text'] == text and r['finish'] == 'stop' and not r.get('partial') and counts == {'groq': 1}, (counts, r.get('finish'), r.get('partial')))
+
+        def done_without_finish(host, body, n):
+            def gen(closed):
+                yield sse_chunk({'content': text}, None, USAGE)
+                yield b'data: [DONE]\n\n'
+            return sse(Feed(gen))
+        client, counts = world(done_without_finish)
+        r = recovery.complete('groq', 'm', [{'role': 'user', 'content': 'hi'}], key='k', client=client, limiter=limiter.Limiter(), budget=limiter.Budget(5), max_tokens=100)
+        ok('S2 [DONE] with the text and the usage but no finish reason is an end, not a cut: one request', r['text'] == text and not r.get('partial') and counts == {'groq': 1}, (counts, r.get('partial')))
+
+        def done_bare(host, body, n):
+            def gen(closed):
+                yield sse_chunk({'content': text})
+                yield b'data: [DONE]\n\n'
+            return sse(Feed(gen))
+        client, _ = world(done_bare)
+        try:
+            openai_compat.chat('groq', 'm', [{'role': 'user', 'content': 'hi'}], key='k', client=client)
+            ok('S2 text with neither a finish reason nor the usage is still a cut stream', False, 'no error')
+        except errors.ProviderError as e:
+            ok('S2 text with neither a finish reason nor the usage is still a cut stream', e.kind == 'stream_cut' and e.partial and e.partial['text'] == text, e.kind)
+
+        def cut_midway(host, body, n):
+            def gen(closed):
+                yield sse_chunk({'content': 'half of the answer'})
+                raise httpx.ReadError('connection reset by peer')
+            return sse(Feed(gen))
+        client, _ = world(cut_midway)
+        try:
+            openai_compat.chat('groq', 'm', [{'role': 'user', 'content': 'hi'}], key='k', client=client)
+            ok('S2 a cut before the stop reason is still a cut, with what came kept', False, 'no error')
+        except errors.ProviderError as e:
+            ok('S2 a cut before the stop reason is still a cut, with what came kept', e.kind == 'stream_cut' and e.partial['text'] == 'half of the answer', e.kind)
+
+    attempt('S2 a finished answer', s2)
+
+# ------------------------------------------------------------------------------------------------ S1: what a refusal taught is remembered
+if section('s1'):
+    def s1():
+        _lessons_mod.clear()
+
+        def no_stream_options(host, body, n):
+            if 'stream_options' in body:
+                return httpx.Response(400, json={'error': {'message': "Unsupported parameter: 'stream_options' is not supported by this model"}})
+            return plain()
+        client, counts = world(no_stream_options)
+        msgs = [{'role': 'user', 'content': 'hi'}]
+        for _ in range(2):
+            openai_compat.chat('groq', 'm', msgs, key='k', client=client, budget=limiter.Budget(5))
+        ok('S1 a host that refuses stream_options costs one more request once, not at every call (1.3.6: 4 requests for 2 calls)', counts == {'groq': 3}, counts)
+        ok('S1 the lesson is for that model of that host', _lessons_mod.get('groq', 'm') and not _lessons_mod.get('groq', 'other') and not _lessons_mod.get('cohere', 'm'), _lessons_mod.get('groq', 'm'))
+        openai_compat.chat('groq', 'other', msgs, key='k', client=client)
+        ok('S1 another model of the host learns on its own', counts == {'groq': 5}, counts)
+        ok('S1 a lesson is forgotten after a week', not _lessons_mod.get('groq', 'm', now=time.time() + 8 * 86400))
+        _lessons_mod.clear()
+
+        def cap8192(host, body, n):
+            if body.get('max_tokens', 0) > 8192:
+                return httpx.Response(400, json={'message': 'invalid request: max tokens must be less than or equal to 8192, the context length is 128000'})
+            return plain()
+        client, counts = world(cap8192)
+        for _ in range(2):
+            openai_compat.chat('cohere', 'c', msgs, key='k', client=client, max_tokens=20000)
+        ok('S1 the output cap a host named is applied before the next call (3 requests for 2 calls, not 4)', counts == {'cohere': 3}, counts)
+        _lessons_mod.clear()
+
+        def refused_twice(host, body, n):
+            if 'stream_options' in body:
+                return httpx.Response(400, json={'error': {'message': "'stream_options' is not supported"}})
+            return httpx.Response(500, json={'error': 'boom'})
+        client, counts = world(refused_twice)
+        try:
+            openai_compat.chat('groq', 'm', msgs, key='k', client=client)
+        except errors.ProviderError:
+            pass
+        ok('S1 a correction that did not end in an answer is not learnt', not _lessons_mod.get('groq', 'm'), _lessons_mod.get('groq', 'm'))
+        _lessons_mod.clear()
+
+    attempt('S1 lessons', s1)
+
+# ------------------------------------------------------------------------------------------------ C2: a long wait asked by the host is not waited for when another route is free
+if section('c2'):
+    def c2():
+        calls = []
+
+        def slow():
+            calls.append(1)
+            raise errors.ProviderError('rate_limit', 429, 30.0, 'slow down')
+        lim = limiter.Limiter()
+        try:
+            lim.run('groq', 'k', 'm', slow, max_wait=10)
+            ok('C2 a wait longer than max_wait is not taken: the error comes at once', False, 'no error')
+        except errors.ProviderError as e:
+            ok('C2 a wait longer than max_wait is not taken: the error comes at once, after one request', e.kind == 'rate_limit' and e.retry_after == 30.0 and len(calls) == 1, (e.kind, len(calls)))
+        ok('C2 and the route is out for that long, so the next question does not go there', lim.is_out('groq', 'm'))
+        ok('C2 another model of the host is not held back by it', not lim.is_out('groq', 'other') or limiter.limits_of('groq')[2] != 'model')
+        calls.clear()
+        short = []
+
+        def soon():
+            short.append(1)
+            if len(short) < 2:
+                raise errors.ProviderError('rate_limit', 429, 0.05, 'a moment')
+            return 'ok'
+        ok('C2 a short wait is still waited for, and the same route tried again', limiter.Limiter().run('cohere', 'k', 'm', soon, max_wait=10) == 'ok' and len(short) == 2)
+
+        def retry_after_12(host, body, n):
+            if host == 'groq':
+                return httpx.Response(429, json={'error': {'message': 'Rate limit reached for requests'}}, headers={'retry-after': '12'})
+            return plain()
+        t0 = time.monotonic()
+        c, counts, lines, rows = run_consult(5, retry_after_12, [mk_model('M', ['groq', 'cohere'], aa=80)])
+        took = time.monotonic() - t0
+        ok('C2 a consult whose first route asks 12 s goes to the second route at once (1.3.6: waited the 12 s)', rows[0]['status'] == 'ok' and rows[0]['route'].startswith('cohere') and counts == {'groq': 1, 'cohere': 1} and took < 6, (counts, took))
+        ok('C2 the route that asked is out for the 12 s in the limiter', c.limiter.is_out('groq', 'groq/M'))
+
+        def retry_after_1(host, body, n):
+            return httpx.Response(429, json={'error': {'message': 'Rate limit reached for requests'}}, headers={'retry-after': '1'}) if n == 1 else plain()
+        c, counts, lines, rows = run_consult(5, retry_after_1, [mk_model('N', ['groq'], aa=80)])
+        ok('C2 a model with no other route waits as before and is answered on the same one', rows[0]['status'] == 'ok' and counts == {'groq': 2}, (counts, rows[0]['status']))
+
+    attempt('C2 do not wait when another route is free', c2)
+
+# ------------------------------------------------------------------------------------------------ C1: a route that says nothing is left, when there is another
+if section('c1'):
+    def c1():
+        # the host opens the stream and sends only keep-alives
+        pings = threading.Event()
+
+        def only_pings(closed):
+            yield sse_chunk({'role': 'assistant'})                 # the opening chunk: no text, no thought
+            while not closed.wait(0.02):
+                pings.set()
+                yield b': ping\n\n'
+
+        def host(h, body, n):
+            return sse(Feed(only_pings, closed_ev)) if h == 'groq' else plain()
+        closed_ev = threading.Event()
+        (res, ended) = run_guarded(lambda: run_consult(5, host, [mk_model('M', ['groq', 'cohere'], aa=80)], stall=(0.15, 0.3)), 30)
+        closed_ev.set()                                           # lets a body left behind end
+        if not ended:
+            ok('C1 a route that sends only keep-alives is left (1.3.6: it waits an hour)', False, 'still waiting after 30 s')
+        else:
+            c, counts, lines, rows = res
+            tries = rows[0]['tries']
+            ok('C1 a route that sends only keep-alives is left after the quiet time and the next route answers', rows[0]['status'] == 'ok' and rows[0]['route'].startswith('cohere') and counts == {'groq': 1, 'cohere': 1}, (counts, rows[0]['status']))
+            ok('C1 the try says what happened: a stall, with no byte of text for a time', any(t['kind'] == 'stall' for t in tries), tries)
+            ok('C1 and the connection of the stalled route was closed', closed_ev.is_set())
+            mem = c.mem['routes'].get('groq|groq/M') or {}
+            ok('C1 the route is remembered as stalled (of the route, not of the question)', mem.get('kind') == 'stall' and mem.get('scope') == 'route', mem)
+
+        # a model that thinks aloud for longer than the quiet time, then writes: not a stall
+        def thinking(closed):
+            for _ in range(12):
+                yield sse_chunk({'reasoning_content': 'hmm '})
+                closed.wait(0.04)
+            yield sse_chunk({'content': LONG})
+            yield sse_chunk({}, 'stop', USAGE)
+        counts_t = {}
+        client, counts_t = world(lambda h, b, n: sse(Feed(thinking)) if h == 'groq' else plain())
+        got_t = openai_compat.chat('groq', 'm', [{'role': 'user', 'content': 'hi'}], key='k', client=client, stall=(0.15, 0.3))
+        ok('C1 reasoning that goes on for more than the quiet time is progress: no stall, the text arrives', got_t['text'] == LONG and counts_t == {'groq': 1}, counts_t)
+
+        # silence of every kind
+        def nothing(closed):
+            yield sse_chunk({'role': 'assistant'})
+            closed.wait(30)
+            yield b''
+        ev = threading.Event()
+        client, _ = world(lambda h, b, n: sse(Feed(nothing, ev)))
+        (out, ended) = run_guarded(lambda: _expect_stall(client), 30)
+        ev.set()
+        ok('C1 a host that sends no byte at all after the opening is left after the first-byte time', ended and out == 'stall', out)
+
+        # the options the consult hands to complete(): only with another route to go to
+        asked = []
+        lock = threading.Lock()
+
+        def fake(host, mid, msgs, **kw):
+            with lock:
+                asked.append((mid, kw.get('stall'), kw.get('max_wait')))
+            return got()
+        d = tmp('c1b')
+        sc.consult('question', d / 'out', [('', mk_model('Two', ['groq', 'cohere'], aa=80)), ('', mk_model('One', ['mistral'], aa=70))], lambda h: True, fake, say=QUIET, mem=d / 'm.json', stall=(100, 200))
+        by = {mid: (s, w) for mid, s, w in asked}
+        ok('C1 a model with another route waits with the stall times and the short wait of C2', by['groq/Two'][0] == (100, 200) and by['groq/Two'][1] is not None, by)
+        ok('C1 a model with no other route keeps the long wait of today: no stall, no short wait', by['mistral/One'] == (None, None), by)
+
+    def _expect_stall(client):
+        try:
+            openai_compat.chat('groq', 'm', [{'role': 'user', 'content': 'hi'}], key='k', client=client, stall=(0.15, 5))
+            return 'no error'
+        except errors.ProviderError as e:
+            return e.kind
+
+    attempt('C1 a stalled route', c1)
+
+# ------------------------------------------------------------------------------------------------ C6: a model that is late does not hold the council
+if section('c6'):
+    def c6():
+        lock, order = threading.Lock(), []
+        left = threading.Event()
+
+        def fake(host, mid, msgs, **kw):
+            with lock:
+                order.append(mid)
+                first = len(order) == 1
+            if first:                                            # the first one asked never ends by itself
+                kw['stop'].wait(30)
+                left.set()
+                raise errors.ProviderError('stopped', None, None, 'stopped during the stream', got('what it had said so far ' * 20))
+            return got()
+        d = tmp('c6')
+        t0 = time.monotonic()
+        res, ended = run_guarded(lambda: sc.council('question', d / 'out', [('', m) for m in STRONG + WEAK], lambda h: True, fake, n=3, say=QUIET, mem=d / 'mem.json', grace=0.2), 30)
+        if not ended:
+            ok('C6 a council of 3 whose first model never answers ends (1.3.6: it waits for it for ever)', False, 'still waiting after 30 s')
+            left.set()
+            return
+        good = [r for r in res if r['status'] == 'ok']
+        slow = [r for r in res if r['status'] == 'unfinished']
+        ok('C6 the council has its 3 answers though one model never ended', len(good) == 3, [(r['model'], r['status']) for r in res])
+        ok('C6 the late model is left: marked unfinished, its partial kept, and said in its tries', len(slow) == 1 and (d / 'out' / f"{slow[0]['model']}.partial.md").is_file() and any(t['kind'] == 'unfinished' for t in slow[0]['tries']), [(r['model'], r['status']) for r in res])
+        ok('C6 it was not left at once: a spare started only because it was late, and no more than one', len(order) == 4, order)
+        ok('C6 it was told to stop, so no request is left running', left.wait(10))
+        left.set()
+
+    attempt('C6 the tail of a council', c6)
+# ------------------------------------------------------------------------------------------------ C1 over a real socket (localhost only)
+if section('c1s'):
+    def c1s():
+        import http.server
+        import httpx
+        release = threading.Event()
+
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *a):
+                pass
+
+            def handle_one_request(self):                         # a client that left is not an error worth printing
+                try:
+                    super().handle_one_request()
+                except OSError:
+                    self.close_connection = True
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('content-length') or 0))
+                self.send_response(200)
+                self.send_header('content-type', 'text/event-stream')
+                self.send_header('transfer-encoding', 'chunked')
+                self.end_headers()
+
+                def chunk(raw):
+                    self.wfile.write(f'{len(raw):x}\r\n'.encode() + raw + b'\r\n')
+                    self.wfile.flush()
+                try:
+                    if self.path == '/silent':
+                        release.wait(30)
+                    elif self.path == '/ka':
+                        chunk(b'data: ' + json.dumps({'choices': [{'delta': {'content': 'hi '}}]}).encode() + b'\n\n')
+                        while not release.wait(0.05):
+                            chunk(b': keep-alive\n\n')
+                    else:
+                        chunk(b'data: ' + json.dumps({'choices': [{'delta': {'content': 'fine'}, 'finish_reason': 'stop'}], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1}}).encode() + b'\n\n')
+                        chunk(b'data: [DONE]\n\n')
+                        chunk(b'')
+                except OSError:
+                    pass
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{srv.server_address[1]}'
+
+        def go(path, stall, stop=None):
+            answer = openai_compat.Answer()
+            try:
+                with httpx.Client(timeout=httpx.Timeout(30.0, connect=5.0)) as c:
+                    openai_compat._stream(c, base + path, {}, {'stream': True}, answer, None, stop, stall)
+                return None, answer
+            except errors.ProviderError as e:
+                return e, answer
+        def guarded(*a):
+            res, ended = run_guarded(lambda: go(*a), 30)
+            return (res or (None, openai_compat.Answer())), ended
+        try:
+            (r, _), ended = guarded('/silent', (0.4, 5.0))
+            ok('C1 real socket: a connection that sends no byte is left after the first-byte time', ended and r is not None and r.kind == 'stall' and 'no byte' in r.detail, r)
+            (r, _), ended = guarded('/ka', (5.0, 0.5))
+            ok('C1 real socket: only keep-alives after some text is a stall, and the text is kept', ended and r is not None and r.kind == 'stall' and r.partial and r.partial['text'] == 'hi ', r)
+            stop = threading.Event()
+            timer = threading.Timer(0.3, stop.set)
+            timer.start()
+            (r, _), ended = guarded('/silent', (60.0, 60.0), stop)
+            timer.cancel()
+            ok('C1 real socket: the stop of the caller is heard on a silent connection', ended and r is not None and r.kind == 'stopped', r)
+            (r, answer), ended = guarded('/ok', (5.0, 5.0))
+            ok('C1 real socket: an answer that comes whole passes through the reader unchanged', ended and r is None and answer.result()['text'] == 'fine', (r, answer.text))
+        finally:
+            release.set()
+            srv.shutdown()
+
+    attempt('C1 real socket', c1s)
+# ==== R2 END
 
 
 print(f"\n{'ALL PASS' if not fails else str(fails) + ' FAILED'}")

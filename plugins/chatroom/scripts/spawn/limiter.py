@@ -40,6 +40,7 @@ WINDOW = 60.0
 GONE_S = 3600.0                                      # a 404 or a 403 on a route: an hour, not one try per item of the job
 OUT_SHORT = 900.0                                    # a quota with no word on how long: a quarter of an hour, then one try again
 LONG_RETRY = 60.0                                    # Q6: a Retry-After past this (any retryable kind) closes the route for that long, as free-claude-code does: who waits fails at once and changes host; 60 itself is still a backoff
+CROWD_S = 1.0                                        # C5: a 429 "too many concurrent requests" is waited for this long when the host names no wait: the host is crowded, not out of rate
 PAID_S = 3600.0                                      # Q6: how long "this model asked for money" counts toward "the whole host asks for money"
 # requests per minute, in flight at once, and whether the provider counts per model ('model') or per key ('key').
 # shortcut: published free-tier figures as of 10/2026, a 429 with Retry-After still corrects them; when a provider
@@ -360,7 +361,14 @@ class Limiter:
                     return
                 self.cond.wait(min(max(0.05, min(w['reset_at'] for w in short) - now), 1.0))
 
-    def run(self, provider, key, model, fn, stop=None, tokens=None, attempts=ATTEMPTS, budget=None, on_turn=None):
+    def _pause(self, seconds, stop):
+        """wait this long; a stop ends it at once (the next admission then says the role was stopped)"""
+        if stop is not None:
+            stop.wait(seconds)
+        else:
+            self.sleep(seconds)
+
+    def run(self, provider, key, model, fn, stop=None, tokens=None, attempts=ATTEMPTS, budget=None, on_turn=None, max_wait=None):
         """fn() under the limiter, attempted up to 10 times while the failure is one a wait can fix. fn raises
         errors.ProviderError (or an httpx error); anything else goes straight up. stop: a threading.Event that ends the
         waiting (the role was stopped). tokens: what the request will count against the provider's tokens per minute
@@ -368,11 +376,17 @@ class Limiter:
         another host to go to (the last error is raised after them). budget: a Budget, spent at every request sent (Q4).
         on_turn: called once, when the request has its turn on the host (its slot is taken): what a timer that must not
         count the wait in the line starts from (ping, probe).
+        max_wait (C2): the longest wait the host asks (Retry-After) that is worth waiting for: a longer one is not waited for, the
+        route is out for that long and the error comes at once, for a caller that has another route to go to (None: it waits,
+        up to LONG_RETRY). A 429 that says too many concurrent requests (C5) is waited for a second, not counted as a failure of the lane
         With slots (Q1) a request holds its host's slot while it is in flight and not while it waits to try again"""
         lane = self._lane(provider, key, model)
         names = (self._name(provider, key, model), (provider, fingerprint(key), model))
-        last, told = None, False
+        last, told, pause = None, False, 0.0
         for n in range(max(1, int(attempts or ATTEMPTS))):
+            if pause:                                          # C5: outside the slot, so the other models of the host go on
+                self._pause(pause, stop)
+                pause = 0.0
             slot = None
             try:
                 try:
@@ -410,6 +424,14 @@ class Limiter:
                     if err.kind == 'rate_limit' and err.retry_after is None:
                         with self.cond:                        # a 429 with no Retry-After: the free tier is tighter than written, half the pace for 10 minutes
                             lane.rpm, lane.slow_until = max(1, lane.base_rpm // 2), self.clock() + 600
+                    if max_wait is not None and err.kind in errors.RETRYABLE and (err.retry_after or 0) > max_wait:
+                        self._mark_out(provider, key, model, err)           # C2: another route is free: this one is out for the time it asked, and not waited for
+                        self._done(lane, probe, None, neutral=not probe)
+                        raise err
+                    if err.kind == 'overloaded' and err.status == 429:      # C5: crowded, not over its rate: a second's pause, no episode, no half pace
+                        self._done(lane, probe, None, neutral=not probe)
+                        last, pause = err, err.retry_after or CROWD_S
+                        continue
                     if err.kind != 'stream_cut' and err.kind not in errors.RETRYABLE:
                         self._done(lane, probe, None, neutral=not probe)    # not the lane's fault; a probe that got an answer reopens it
                         raise err

@@ -12,12 +12,13 @@ import re
 import time
 
 KINDS = ('rate_limit', 'quota', 'overloaded', 'upstream', 'timeout', 'network', 'stream_cut', 'auth', 'payment', 'forbidden',
-         'context', 'too_large', 'bad_request', 'not_found', 'tool_json', 'no_output', 'stopped', 'account', 'budget')
+         'context', 'too_large', 'bad_request', 'not_found', 'tool_json', 'no_output', 'stopped', 'account', 'budget', 'stall')
 ACTION = {'rate_limit': 'retry', 'overloaded': 'retry', 'upstream': 'retry', 'timeout': 'retry', 'network': 'retry',
           'stream_cut': 'resume', 'tool_json': 'repair',
           'quota': 'next_host', 'not_found': 'next_host', 'no_output': 'next_host',
           'account': 'next_host',                   # Q7: the account of this host needs something done by the user (balance, verification, GitHub, privacy, plan): not a quota, not retried, shown with what to do
           'budget': 'stop',                         # Q4: the question has used its requests to the hosts
+          'stall': 'next_host',                     # C1: the host opened the stream and said nothing (or only keep-alives) for too long, and another route is free: not retried on the same one
           'context': 'handover',
           'stopped': 'none',                        # the role was stopped while it waited: nothing to retry, nothing to switch
           'auth': 'stop', 'payment': 'stop', 'forbidden': 'stop', 'too_large': 'stop', 'bad_request': 'stop'}
@@ -25,6 +26,20 @@ RETRYABLE = frozenset(k for k, a in ACTION.items() if a == 'retry')
 
 _CONTEXT = re.compile(r'context[_ ]length[_ ]exceeded|context[_ ]window|maximum context length|'
                       r'prompt is too long|input is too long|reduce the length', re.I)
+# S7: the same overflow in the words of other hosts (Google "input token count ... exceeds the maximum", xAI "maximum prompt length",
+# llama.cpp "exceeds the available context size", DashScope "Range of input length", Copilot "prompt token count ... exceeds the limit").
+# Not when the text is a rate limit (a throttling "too many tokens" is not an overflow)
+_OVERFLOW = re.compile(r"input token count[^.\n]{0,60}exceeds? the maximum|maximum prompt length|exceeds? the available context size|"
+                       r"range of input length should be|prompt token count[^.\n]{0,40}exceeds? the limit|"
+                       r"(?:request|prompt|input)[^.\n]{0,30}exceeds? the (?:model's )?(?:context|maximum) (?:size|length|limit)", re.I)
+_THROTTLE = re.compile(r'rate[_ ]limit|too many requests|throttl|per[- ](?:minute|second|hour)|[tr]pm\b', re.I)
+# C5: a 429 that says too many requests at once is a crowded host, not a pace to keep: a second later it may let one in
+_CONCURRENT = re.compile(r'concurren', re.I)
+# C7: a 400 (or 403, 404) that says the model is retired, and a 400 that says the key is not valid: neither is an error of the request
+_RETIRED = re.compile(r'decommissioned|(?:model|endpoint)[^.\n]{0,80}(?:retired|discontinued|sunset|shut down)|'
+                      r'(?:model|endpoint)[^.\n]{0,80}(?:no longer (?:available|supported|served|exists?)|has been removed|was removed)|'
+                      r'deprecated[^.\n]{0,60}(?:no longer|shut ?down|removed|retired)', re.I)
+_BADKEY = re.compile(r'api[_ ]key[_ ]invalid|api key not valid|invalid api[_ ]key|incorrect api key', re.I)
 _QUOTA = re.compile(r'quota|credits?|daily limit|free[- ]tier limit|per[- ]day|requests per day|insufficient[_ ]balance', re.I)
 _DAILY = re.compile(r"today'?s|\bdaily\b|per[- ]day|used up your|PerDay|limit:\s*0\b", re.I)     # over until tomorrow, whatever Retry-After says
 _RETRY_DELAY = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')        # Gemini says the wait in its body, not in a header
@@ -85,7 +100,7 @@ class ProviderError(Exception):
         return self.kind == 'not_found' and (self.status == 410 or bool(_NO_MODEL.search(self.detail)))
 
 
-_NO_MODEL = re.compile(r'model[^.]{0,80}(does not exist|not found|unknown|no longer|not available)|(does not exist|unknown model)', re.I)
+_NO_MODEL = re.compile(r'model[^.]{0,80}(does not exist|not found|unknown|no longer|not available)|(does not exist|unknown model)|' + _RETIRED.pattern, re.I)
 
 
 def _scrub(text):
@@ -119,7 +134,7 @@ def classify(status, body='', headers=None):
     wait = retry_after(headers)
     if wait is None and _RETRY_DELAY.search(text):
         wait = float(_RETRY_DELAY.search(text)[1])
-    if _CONTEXT.search(text):
+    if _CONTEXT.search(text) or (_OVERFLOW.search(text) and not _THROTTLE.search(text)):
         kind = 'context'
     elif _PAID_TEXT.search(text):
         kind = 'payment'
@@ -128,6 +143,12 @@ def classify(status, body='', headers=None):
         return ProviderError('account', status, wait, text, todo=todo)
     elif 'tool_use_failed' in text:                 # Groq: the model wrote a tool call it could not finish; asked again, it can
         kind = 'tool_json'
+    elif status == 429 and _CONCURRENT.search(text) and not _DAILY.search(text):      # C5: crowded, not over the rate: overloaded, a second's wait (the host's own when it says one)
+        return ProviderError('overloaded', status, wait if wait is not None else 1.0, text)
+    elif status in (400, 403, 404) and _RETIRED.search(text):                          # C7: the model is gone: this host's route is closed, the next host is tried
+        kind = 'not_found'
+    elif status == 400 and _BADKEY.search(text):                                       # C7: Google answers a bad key with a 400
+        kind = 'auth'
     elif status == 401:
         kind = 'auth'
     elif status == 402:

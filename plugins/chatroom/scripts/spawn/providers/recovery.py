@@ -88,13 +88,16 @@ def accept_repair(prefix, candidate, schema):
     return None
 
 
-def complete(provider, model, messages, *, tools=None, key=None, stop=None, limiter=None, tokens=None, attempts=None, budget=None, on_turn=None, **kw):
+def complete(provider, model, messages, *, tools=None, key=None, stop=None, limiter=None, tokens=None, attempts=None, budget=None, on_turn=None, max_wait=None, **kw):
     """the whole answer of one step of a role: limiter, resume of a broken stream, repair of broken tool JSON.
     tokens: what the first request counts against tokens per minute (input + max_tokens), when the caller counts it better
     than the estimate here. attempts: the limiter's tries for a wait-fixable failure (10 by default; fewer when the
     caller has another host for this model). budget: a limiter.Budget spent at every request sent to the host, whatever its reason
     (the first, a retry, a correction, a resume, the empty answer asked again, a repair); when it is spent the next one is not sent
     (ProviderError 'budget'). on_turn: told once, when the first request has its turn on the host (its wait in the line is over).
+    max_wait (C2): a wait longer than this, asked by the host, is not waited for (the route is out for that long and the error comes
+    at once): for a caller that has another route for this model. stall (in kw, C1): (no byte, no content) seconds after which a
+    silent stream is left (ProviderError 'stall'), for the same caller; without them the long wait of today stays.
     Returns chat()'s result; raises errors.ProviderError for what neither a wait nor a repair can fix"""
     lim = limiter or LIMITER
     spare = []
@@ -118,7 +121,7 @@ def complete(provider, model, messages, *, tools=None, key=None, stop=None, limi
             try:
                 return lim.run(provider, key, model, lambda: openai_compat.chat(provider, model, msgs, tools=t, key=key, stop=stop, budget=budget, **kw), stop,
                                tokens=tokens if tokens and msgs is messages else openai_compat.estimate_tokens(msgs, t) + room,
-                               attempts=attempts, budget=budget, on_turn=turn if on_turn else None)
+                               attempts=attempts, budget=budget, on_turn=turn if on_turn else None, max_wait=max_wait)
             except errors.ProviderError as e:
                 if e.kind not in ('quota', 'payment', 'account') or not spare:      # account: this key's balance, plan or link; the second key is another account
                     raise
@@ -155,7 +158,7 @@ def complete(provider, model, messages, *, tools=None, key=None, stop=None, limi
         # with the thinking off where the provider has a switch, and twice the budget; still nothing, and the role moves on
         kw2 = {**kw, 'effort': 'off', 'max_tokens': 2 * int(kw.get('max_tokens') or 4096)}
         again = lim.run(provider, key, model, lambda: openai_compat.chat(provider, model, messages, tools=tools, key=key, stop=stop, budget=budget, **kw2), stop,
-                        tokens=openai_compat.estimate_tokens(messages, tools) + kw2['max_tokens'], attempts=attempts, budget=budget)
+                        tokens=openai_compat.estimate_tokens(messages, tools) + kw2['max_tokens'], attempts=attempts, budget=budget, max_wait=max_wait)
         if not (again['text'] or '').strip() and not again['tool_calls']:
             raise errors.ProviderError('no_output', None, None, 'the reasoning used the whole output budget', again)
         result = again
