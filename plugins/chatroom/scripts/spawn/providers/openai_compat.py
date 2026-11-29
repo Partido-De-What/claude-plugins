@@ -25,6 +25,7 @@ from spawn.providers import catalog
 
 ATTRIBUTION = {'HTTP-Referer': 'https://github.com/ArtyomITA/claude-plugins', 'X-OpenRouter-Title': 'Chatroom (ArtyomITA)'}
 CONNECT, READ = 10.0, 180.0
+READ_THINK = 900.0         # Q10: seconds without a byte for a model that reasons (effort medium or more) or a host that answers whole: a role was cut at 180 s while it thought
 EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 VOCAB = {'all': {e: e for e in EFFORTS},
          'lmh': {'minimal': 'low', 'low': 'low', 'medium': 'medium', 'high': 'high', 'xhigh': 'high', 'max': 'high'},
@@ -66,9 +67,20 @@ HISTORY_REASONING = ('reasoning_content', 'reasoning_details', 'reasoning')
 
 
 # ------------------------------------------------------------------ the request
+def profile(provider):
+    """what differs for this host: its PROFILES entry, else the 'profile' of its catalog entry (a host added there only), else nothing"""
+    got = PROFILES.get(provider)
+    if got is None:
+        try:
+            got = catalog.get(provider).get('profile')
+        except Exception:
+            got = None
+    return got or {}
+
+
 def build_body(provider, model, messages, tools=None, max_tokens=4096, effort=None, session_id=None):
     """the Chat Completions body for one provider; messages are deep-copied, never changed in place"""
-    p = PROFILES[provider]
+    p = profile(provider)
     msgs = prepare_history(messages, provider)
     if p.get('names'):
         for m in msgs:
@@ -122,7 +134,7 @@ def prepare_history(messages, provider):
     written on another host (its _origin) loses what only that host can read, its reasoning, reasoning_details and the
     tool calls' extra_content (signatures), and keeps its text and tool calls; _origin itself never travels"""
     out = copy.deepcopy(messages)
-    flat = PROFILES.get(provider, {}).get('flat')
+    flat = profile(provider).get('flat')
     for m in out:
         origin = m.pop('_origin', None)
         c = m.get('content')
@@ -151,17 +163,17 @@ def _gemini_signatures(msgs):
 
 
 def headers(provider, key):
-    h = {'Content-Type': 'application/json', 'Accept': 'application/json' if PROFILES[provider].get('stream') is False else 'text/event-stream',
+    h = {'Content-Type': 'application/json', 'Accept': 'application/json' if profile(provider).get('stream') is False else 'text/event-stream',
          **catalog.auth_headers(provider, key)}
     if provider == 'open_router':
         h.update(ATTRIBUTION)
-    if PROFILES[provider].get('ua'):
-        h['User-Agent'] = PROFILES[provider]['ua']
+    if profile(provider).get('ua'):
+        h['User-Agent'] = profile(provider)['ua']
     return h
 
 
 # ------------------------------------------------------------------ corrections after a refusal (once each)
-_TPM = re.compile(r'tokens\s+per\s+minute\s*\(\s*[io]?tpm\s*\)\s*:\s*limit\s+(\d{1,19})\s*,\s*requested\s+(\d{1,19})', re.I)
+_TPM = re.compile(r'tokens\s+per\s+minute\s*\(\s*tpm\s*\)\s*:\s*limit\s+(\d{1,19})\s*,\s*requested\s+(\d{1,19})', re.I)
 _CAP = re.compile(r'max[_ ]?(?:completion[_ ])?tokens?\b[^0-9]{0,60}?(?:less than or equal to|<=|at most)\s*(\d{2,7})', re.I)
 
 
@@ -353,9 +365,11 @@ def _stream(client, url, hdrs, body, answer, seen=None, stop=None):
 
 
 def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None, key=None, extra=None, session_id=None,
-         on_delta=None, client=None, stop=None, read=None):
+         on_delta=None, client=None, stop=None, read=None, budget=None):
     """one completion, streamed; returns {'message', 'text', 'reasoning', 'tool_calls', 'finish', 'usage'} or raises
-    errors.ProviderError. A stream that breaks after some output raises 'stream_cut' with .partial = the result so far"""
+    errors.ProviderError. A stream that breaks after some output raises 'stream_cut' with .partial = the result so far.
+    budget (limiter.Budget): spent at every request sent beyond the first, the one the limiter counts: a corrected body sent again,
+    a resend without the key (Q4)"""
     if key is None:
         from spawn import keys
         k = keys.load(provider)
@@ -366,7 +380,8 @@ def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None,
     body, used = build_body(provider, model, messages, tools, max_tokens, effort, session_id), set()
     from spawn.limiter import LIMITER
     own = client is None
-    client = client or httpx.Client(timeout=httpx.Timeout(read or READ, connect=CONNECT))     # read: seconds without a byte (a consult waits far longer)
+    thinks = effort in ('medium', 'high', 'xhigh', 'max') or profile(provider).get('stream') is False
+    client = client or httpx.Client(timeout=httpx.Timeout(read or (READ_THINK if thinks else READ), connect=CONNECT))     # read: seconds without a byte (a consult waits far longer)
     try:
         while True:
             answer = Answer(on_delta, provider)
@@ -374,12 +389,16 @@ def chat(provider, model, messages, *, tools=None, max_tokens=4096, effort=None,
                 _stream(client, url, headers(provider, key), body, answer, lambda h: LIMITER.observe(provider, key, model, h), stop)
             except errors.ProviderError as e:
                 if e.kind == 'auth' and key and catalog.get(provider).get('anon'):
+                    if budget is not None:
+                        budget.spend(provider, 'without the key')
                     key = ''                         # a refused key on a provider whose free models need none: once more without it
                     continue
                 fixed = correct(body, e.status, e.detail, used) if e.status in (400, 413, 429) else None
                 if fixed is None:
                     raise
-                body = fixed                         # shortcut: a corrected resend is not counted by the limiter (at most 4 per call, on a 400/413)
+                if budget is not None:
+                    budget.spend(provider, 'correction')      # Q4: a corrected resend is a request to the host: it counts
+                body = fixed                         # at most 4 per call, on a 400/413
                 continue
             except httpx.HTTPError as exc:
                 e = errors.from_exception(exc)
@@ -465,8 +484,32 @@ def quota_left(payload):
     return sum(got) if got else None
 
 
+_WHO = re.compile(r'(?:^|_|-)(?:id|uid|user|users|account|email|mail|phone|token|key|secret|name|owner|org|team|plan_?name)(?:s|_|-|$)', re.I)
+_COUNT = re.compile(r'-?\d+(?:\.\d+)?')
+
+
+def counters(payload):
+    """Q10: the numbers of a usage answer and nothing else. A host's /usage may say who the account is (a name, an e-mail, ids,
+    a plan's label): only what counts (limit, used, remaining, a reset in seconds) is kept, so what leaves this module and reaches a
+    line, a card or a log has no person in it. Lists and nested answers keep their numbers, a scalar under a key that names who (id, user, email, name...) is dropped, whatever it holds"""
+    if isinstance(payload, list):
+        got = [counters(v) for v in payload]
+        return [g for g in got if g not in (None, {}, [])]
+    if isinstance(payload, dict):
+        out = {}
+        for k, v in payload.items():
+            if isinstance(v, (dict, list)):
+                got = counters(v)
+                if got:
+                    out[k] = got
+            elif not _WHO.search(str(k)) and not isinstance(v, bool) and (isinstance(v, (int, float)) or (isinstance(v, str) and _COUNT.fullmatch(v.strip()))):
+                out[k] = v
+        return out
+    return None
+
+
 def usage(provider, key, extra=None, client=None):
-    """the /usage answer of a quota host (catalog 'quota_usage'), or None"""
+    """the counters of the /usage answer of a quota host (catalog 'quota_usage'; counters(): numbers only), or None"""
     url = catalog.base_url(provider, extra).rstrip('/') + catalog.get(provider)['quota_usage']
     h = {'Accept': 'application/json', **catalog.auth_headers(provider, key)}
     try:
@@ -475,7 +518,7 @@ def usage(provider, key, extra=None, client=None):
                 r = c.get(url, headers=h)
         else:
             r = client.get(url, headers=h)
-        return r.json() if r.status_code < 400 else None
+        return counters(r.json()) if r.status_code < 400 else None
     except (httpx.HTTPError, ValueError):
         return None
 
@@ -671,7 +714,7 @@ def _prova():
     assert r['text'] == 'done' and r['usage']['completion_tokens'] == 1 and lingered == []
     assert build_body('poolside', 'p', msgs, effort='high')['chat_template_kwargs'] == {'enable_thinking': True}
     assert build_body('novita', 'n', msgs, effort='high')['enable_thinking'] is True and 'enable_thinking' not in build_body('novita', 'n', msgs)
-    assert set(PROFILES) == set(catalog.FREE), set(PROFILES) ^ set(catalog.FREE)
+    assert set(PROFILES) <= set(catalog.FREE), set(PROFILES) - set(catalog.FREE)      # a host of the catalog may have no entry here: its 'profile' of the catalog counts (profile())
     ms = list_models('open_router', key='k', client=client)
     assert ms[0] == {'id': 'a/free-one:free', 'name': 'Free One', 'ctx': 131072, 'max_out': 8192, 'tools': True, 'reasoning': True,
                      'free': True, 'price_in': 0.0, 'price_out': 0.0, 'modalities': ['text'],

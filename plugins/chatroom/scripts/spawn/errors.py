@@ -12,10 +12,12 @@ import re
 import time
 
 KINDS = ('rate_limit', 'quota', 'overloaded', 'upstream', 'timeout', 'network', 'stream_cut', 'auth', 'payment', 'forbidden',
-         'context', 'too_large', 'bad_request', 'not_found', 'tool_json', 'no_output', 'stopped')
+         'context', 'too_large', 'bad_request', 'not_found', 'tool_json', 'no_output', 'stopped', 'account', 'budget')
 ACTION = {'rate_limit': 'retry', 'overloaded': 'retry', 'upstream': 'retry', 'timeout': 'retry', 'network': 'retry',
           'stream_cut': 'resume', 'tool_json': 'repair',
           'quota': 'next_host', 'not_found': 'next_host', 'no_output': 'next_host',
+          'account': 'next_host',                   # Q7: the account of this host needs something done by the user (balance, verification, GitHub, privacy, plan): not a quota, not retried, shown with what to do
+          'budget': 'stop',                         # Q4: the question has used its requests to the hosts
           'context': 'handover',
           'stopped': 'none',                        # the role was stopped while it waited: nothing to retry, nothing to switch
           'auth': 'stop', 'payment': 'stop', 'forbidden': 'stop', 'too_large': 'stop', 'bad_request': 'stop'}
@@ -28,21 +30,53 @@ _DAILY = re.compile(r"today'?s|\bdaily\b|per[- ]day|used up your|PerDay|limit:\s
 _RETRY_DELAY = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')        # Gemini says the wait in its body, not in a header
 _OVERLOAD = re.compile(r'overloaded|capacity|resource[_ ]?exhausted|temporarily unavailable|degraded function', re.I)
 _RATE = re.compile(r'rate[_ ]limit|too many requests', re.I)
+# Q7: a problem of the account, not of the model or of the rate. todo = what the user does (the card says it, locales spawn.account.<todo>).
+# Texts seen in the wild: Z.ai answers 429 "Insufficient balance or no resource package. Please recharge." (code 1113), ModelScope 429
+# "insufficient balance", OpenRouter 404 "No endpoints found matching your data policy (Free model publication)", NavyAI 403 "The Free
+# plan is temporarily disabled due to abuse", AIHubMix "accounts that have not been recharged"; Orcarouter's free models need an
+# established GitHub link (its own text not seen: the pattern is wide on purpose, and a miss falls back to the status's kind)
+_ACCOUNT = (('privacy', re.compile(r'data[- ]policy|data[- ]collection|privacy settings?|free model (?:publication|training)', re.I)),
+            ('github', re.compile(r'(?:link|connect|bind|verif)\w*\b[^.\n]{0,40}github|github[^.\n]{0,40}(?:(?:link|connect|bind|verif)\w*|required)', re.I)),
+            ('verify', re.compile(r'\bkyc\b|(?:verify|verification|verified)\b[^.\n]{0,40}(?:account|phone|identity|e-?mail|card|age)|'
+                                  r'(?:account|phone|identity|e-?mail|card)[^.\n]{0,30}\bnot (?:been )?verified|complete (?:the )?verification', re.I)),
+            ('plan', re.compile(r'\b(?:plan|account|subscription) (?:is|has been|was) (?:temporarily )?(?:disabled|suspended|banned|deactivated)\b|'
+                                r'due to abuse|requires? (?:an? )?(?:active )?(?:subscription|plan)', re.I)),
+            ('balance', re.compile(r'insufficient[_ ](?:balance|credits?|funds)|out of credits|no (?:remaining )?credits|not been recharged|please recharge|'
+                                   r'resource package|(?:balance|credits?)[^.\n]{0,20}(?:too low|exhausted|depleted)|余额不足', re.I)))
+# "upgrade to Pro" is a plan problem on a refusal (403) but only an advertisement on a 429 (a rate limit that sells a plan); and a
+# 429 that speaks of a pace (per minute, tokens, rate limit) is a rate, whatever else it says (LEAD's challenge on 1de383d)
+_UPGRADE = re.compile(r'(?:upgrade|subscribe) to (?:a )?(?:pro|paid)', re.I)
+_PACE = re.compile(r'rate[_ ]limit|too many requests|per[- ](?:minute|second|hour)|[tr]pm|(?:requests?|tokens?) per', re.I)
 # a route that wants money whatever the status (xKiro answers 403 for its premium models, Hugging Face 402): not a quota
 _PAID_TEXT = re.compile(r'pay-as-you-go|deposited balance|pre-?paid credits|purchase (?:pre-?paid )?credits|'
                         r'requires? (?:a )?(?:real )?(?:deposit|positive balance|paid plan)|not available (?:on|for) (?:the )?free', re.I)
 
 
 class ProviderError(Exception):
-    def __init__(self, kind, status=None, retry_after=None, detail='', partial=None):
+    def __init__(self, kind, status=None, retry_after=None, detail='', partial=None, todo=''):
         assert kind in KINDS, kind
-        self.kind, self.status, self.retry_after, self.partial = kind, status, retry_after, partial
+        self.kind, self.status, self.retry_after, self.partial, self.todo = kind, status, retry_after, partial, todo
         self.detail = _scrub(str(detail))[:500]
         super().__init__(f'{kind} ({status}): {self.detail}')
 
     @property
     def action(self):
         return ACTION[self.kind]
+
+    def hint(self, host=''):
+        """Q7: what the user does about an account problem, in their language (a card or a consult line says it beside the host's own text); '' for the other kinds"""
+        from i18n import say
+        if self.todo == 'balance':
+            return say('spawn.account.balance', host=host)
+        if self.todo == 'verify':
+            return say('spawn.account.verify', host=host)
+        if self.todo == 'github':
+            return say('spawn.account.github', host=host)
+        if self.todo == 'privacy':
+            return say('spawn.account.privacy', host=host)
+        if self.todo == 'plan':
+            return say('spawn.account.plan', host=host)
+        return ''
 
     @property
     def model_gone(self):
@@ -89,14 +123,17 @@ def classify(status, body='', headers=None):
         kind = 'context'
     elif _PAID_TEXT.search(text):
         kind = 'payment'
+    elif (status != 402 and not wait and not _DAILY.search(text) and not (status == 429 and _PACE.search(text))      # a wait, a day's end or a pace is a rate or a quota
+          and (todo := account_of(text, status))):
+        return ProviderError('account', status, wait, text, todo=todo)
     elif 'tool_use_failed' in text:                 # Groq: the model wrote a tool call it could not finish; asked again, it can
         kind = 'tool_json'
     elif status == 401:
         kind = 'auth'
     elif status == 402:
         kind = 'payment'
-    elif status == 403:
-        kind = 'quota' if _QUOTA.search(text) else 'forbidden'
+    elif status == 403:                             # Q6: a 403 is a refusal of access, not a rate: quota only when the host says its day is over
+        kind = 'quota' if _QUOTA.search(text) and (_DAILY.search(text) or wait) else 'forbidden'
     elif status in (404, 410):
         kind = 'not_found'
     elif status == 413:
@@ -118,9 +155,16 @@ def classify(status, body='', headers=None):
     return ProviderError(kind, status, wait, text)
 
 
+def account_of(text, status=None):
+    """the todo of an account problem in a host's answer ('balance', 'verify', 'github', 'privacy', 'plan'), or ''. Only the text is
+    read here: classify() decides, with the status, the wait and the pace, whether it is one"""
+    got = next((todo for todo, rx in _ACCOUNT if rx.search(text or '')), '')
+    return got or ('plan' if status != 429 and _UPGRADE.search(text or '') else '')
+
+
 def daily(err):
-    """the host said this lasts until tomorrow, or wants money"""
-    return err.kind == 'payment' or bool(_DAILY.search(err.detail))
+    """the host said this lasts until tomorrow, or wants money (an account problem lasts until the user acts: never until midnight)"""
+    return err.kind == 'payment' or (err.kind != 'account' and bool(_DAILY.search(err.detail)))
 
 
 def from_exception(exc):

@@ -394,7 +394,8 @@ def _kind(exc):
     return kind
 
 
-PROBE_WAIT = 60                                          # seconds the limiter may hold one try (a closed window): then the next host
+PROBE_WAIT = 60                                          # seconds the limiter may hold one try (a closed window): then the next host; counted from the request's turn on its host (Q2: the line of a host is not a closed window)
+PROBE_LINE = 1800                                        # Q2: and seconds a try may stand in the line of its host before it gives up
 
 
 def probe(complete=None, only=None, workers=8):
@@ -409,12 +410,12 @@ def probe(complete=None, only=None, workers=8):
 
     def one(m):
         res, tries = {'ok': False, 'error': 'no_host'}, {}
-        for r in [r for r in m['routes'] if r.get('free')][:4]:
+        for r in [r for r in m['routes'] if is_free(r)][:4]:
             t0, stop = time.time(), threading.Event()
-            timer = threading.Timer(PROBE_WAIT, stop.set)
-            timer.start()
+            timer, line = threading.Timer(PROBE_WAIT, stop.set), threading.Timer(PROBE_LINE, stop.set)
+            line.start()
             try:
-                complete(r['adapter'], r['model_id'], PROBE_ASK, max_tokens=512, attempts=3, stop=stop)
+                complete(r['adapter'], r['model_id'], PROBE_ASK, max_tokens=512, attempts=3, stop=stop, on_turn=timer.start)
                 res = {'ok': True, 'ms': int((time.time() - t0) * 1000), 'host': r['adapter']}
                 tries[r['adapter']] = 'ok'
                 break
@@ -427,6 +428,7 @@ def probe(complete=None, only=None, workers=8):
                 res = {'ok': False, 'host': r['adapter'], 'error': kind}
             finally:
                 timer.cancel()
+                line.cancel()
         return m['canonical'], {**res, 'tries': tries, 'at': time.time()}      # tries: each host's answer, 'ok' or why not
 
     def flush():
@@ -467,14 +469,28 @@ def mark_gone(canonical, adapter):
     save(cat)
 
 
+NOT_FREE_S = 86400.0     # Q8: a route marked not free by what a host answered is left out this long, then it counts as free again (once more tried)
+
+
+def is_free(route, now=None):
+    """the route is free: its list says so, or it was marked not free by an answer (mark_not_free) more than NOT_FREE_S ago: credits
+    come back, a free window opens again, so what a host once answered is not held against it for ever. A route a list calls paid
+    (no not_free_at) stays paid"""
+    if route.get('free'):
+        return True
+    at = route.get('not_free_at')
+    return bool(at) and (now or time.time()) - at > NOT_FREE_S
+
+
 def mark_not_free(canonical, adapter):
-    """a host asked money for this model: the route stays, but no longer among the free ones (until a list says otherwise)"""
+    """a host asked money for this model: the route stays, but no longer among the free ones for NOT_FREE_S (or until a list says
+    otherwise): not_free_at is when"""
     cat = load()
     for m in cat['models']:
         if m['canonical'] == canonical:
             for r in m['routes']:
                 if r['adapter'] == adapter:
-                    r['free'] = False
+                    r['free'], r['not_free_at'] = False, time.time()
     save(cat)
 
 
@@ -491,14 +507,14 @@ def ping(only=None, top=None, complete=None, load_key=None, workers=8, vision=Fa
 
     def one(m, r):
         t0, stop = time.time(), threading.Event()
-        timer = threading.Timer(PROBE_WAIT, stop.set)
-        timer.start()
+        timer, line = threading.Timer(PROBE_WAIT, stop.set), threading.Timer(PROBE_LINE, stop.set)
+        line.start()
         try:
             if vision:
-                got = complete(r['adapter'], r['model_id'], PING_IMAGE, max_tokens=1024, attempts=1, stop=stop)
+                got = complete(r['adapter'], r['model_id'], PING_IMAGE, max_tokens=1024, attempts=1, stop=stop, on_turn=timer.start)
                 result = f"ok vision text={' '.join((got.get('text') or '').split())[:30]}"
             else:
-                got = complete(r['adapter'], r['model_id'], PING_ASK, tools=PING_TOOL, max_tokens=1024, attempts=1, stop=stop)
+                got = complete(r['adapter'], r['model_id'], PING_ASK, tools=PING_TOOL, max_tokens=1024, attempts=1, stop=stop, on_turn=timer.start)
                 result = f"ok tool={len(got.get('tool_calls') or [])} text={len(got.get('text') or '')}"
         except Exception as exc:
             result = f"error {_kind(exc)}: {' '.join(str(getattr(exc, 'detail', exc)).split())[:100]}"
@@ -506,9 +522,10 @@ def ping(only=None, top=None, complete=None, load_key=None, workers=8, vision=Fa
                 mark_gone(m['canonical'], r['adapter'])
         finally:
             timer.cancel()
+            line.cancel()
         return {'model': m['canonical'], 'host': r['adapter'], 's': round(time.time() - t0, 1), 'result': result}
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(lambda x: one(*x), [(m, r) for m in models for r in m['routes'] if r.get('free') and load_key(r['adapter'])]))
+        rows = list(pool.map(lambda x: one(*x), [(m, r) for m in models for r in m['routes'] if is_free(r) and load_key(r['adapter'])]))
     cat, now = load(), time.time()                       # the real answer of each route, for routes_of: not the latency of the host's list
     for m in cat['models']:
         for r in m.get('routes') or []:

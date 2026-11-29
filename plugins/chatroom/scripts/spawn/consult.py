@@ -2,12 +2,17 @@
 
     chat.py spawn consult PROMPT.md OUT_DIR [--top N | --per-host N] [--stealth] [--new-since DATE] [--ids host:id,id] [--openrouter]
                           [--attach FILE ...] [--web] [--deadline S] [--max-tokens N] [--retry-failed] [--retry-dead] [--claude MODEL] [--dry]
-    chat.py spawn council "the situation" [OUT_DIR] [--n 10] [--attach FILE ...] [--web]
+                          [--once | --budget N] [--effort low|medium|high|xhigh|max]
+    chat.py spawn council "the situation" [OUT_DIR] [--n 10] [--attach FILE ...] [--web] [--once | --budget N] [--effort E]
 
 A room wrote the consult by hand five times (consulto.py, chiedi.py); here it is, with what those scripts patched from outside.
-No budget of our own: the output asked is the most the host takes (correct() lowers it at the host's 400), there is no deadline
-unless one is given, a route waits an hour for a byte, searching is not counted. What still cuts an answer (the host's quota, a
-gateway's duration limit, a truncated or empty answer) is written in the outcome, never silent, and never saved as an answer.
+No budget of tokens of our own: the output asked is the most the host takes (correct() lowers it at the host's 400), there is no
+deadline unless one is given, a route waits an hour for a byte, searching is not counted. One cap there is, on requests (Q4): a
+question may send BUDGET (5) requests to the hosts, the first, the tries after a 429, the corrections, the resumes, the empty
+answers asked again and the repairs all counted (--once: one request and no other); a round of searching starts the count again.
+The models stand in the line of their host (Q1, one request in flight on a host) and are asked in an order that alternates hosts
+(Q3). What still cuts an answer (the host's quota, a gateway's duration limit, a truncated or empty answer) is written in the
+outcome, never silent, and never saved as an answer.
 
 OUT_DIR/<model>.md is one answer, with its outcome in the head; OUT_DIR/stato.json is the state, written while the models think
 (seconds, characters of thought and of answer, searches, the route in use) and at the end with every route tried and why it
@@ -31,7 +36,9 @@ MIN_CHARS = 400           # shorter is an empty answer or a refusal
 WORKERS = 20
 TOOL_ROUNDS = 40          # a guard, not a budget: past this many rounds of searching the next one is asked without tools, and said
 GATEWAY_S = {'kilo': 600}  # gateways that close a request after so many seconds; more are learnt from their error text
-PERMANENT = {'not_free', 'not_chat', 'not_found', 'paid_only', 'no_free'}   # what a route did that will not change tomorrow
+PERMANENT = {'not_free', 'not_chat', 'not_found', 'paid_only', 'no_free'}   # what a route did that will not change tomorrow (not_free: until catalog.NOT_FREE_S, Q8)
+BUDGET = 5                # Q4: requests one question may send to the hosts (the first included); --once is 1, --budget N is N
+TPM_ROOM = 512            # Q9: a question that leaves a host's minute fewer tokens than this for the answer is not sent there
 LIVE_EVERY = 5            # seconds between two writes of the live state
 TEXT_CALL = re.compile(r'<tool_call\b|<\|tool_call|<function[=\s>]|\binvoke name=|\bfunction=\w+|"name"\s*:\s*"(?:search_web|search_arxiv|read_page|cerca\w*)"', re.I)
 _GATEWAY = re.compile(r'(\d{2,5})[- ]second', re.I)
@@ -86,12 +93,15 @@ def with_files(prompt, attach=()):
 
 
 def _free(r, has_key):
-    return r.get('free') and has_key(r['adapter'])
+    from spawn.catalog import catalog
+    return catalog.is_free(r) and has_key(r['adapter'])           # Q8: a route marked not free by an answer is free again after catalog.NOT_FREE_S
 
 
 def _routes(m, has_key):
+    from spawn.catalog import catalog
+    proof = getattr(catalog, 'proof_rank', None)                        # H6: 0 answered a real try, 1 never tried, 2 failed; absent: no order
     rs = [r for r in m.get('routes') or [] if _free(r, has_key)]
-    return sorted(rs, key=lambda r: r['adapter'] == 'huggingface')      # huggingface last: its quota ends at the ping
+    return sorted(rs, key=lambda r: (r['adapter'] == 'huggingface', proof(m, r) if proof else 0))      # huggingface last: its quota ends at the ping
 
 
 def pick(top=60, ids=None, openrouter=False, catalog_models=None, has_key=None, live=None, per_host=None, stealth=False,
@@ -169,12 +179,105 @@ def _kind_of(exc):
     return kind
 
 
+# ------------------------------------------------------------------ which route first, which host next (Q3), what a round asks (Q5)
+def _lapsed(last, now):
+    """Q8: what a route did that asked money does not hold for ever: after catalog.NOT_FREE_S it is tried once more"""
+    from spawn.catalog import catalog
+    return last.get('kind') == 'not_free' and now - (last.get('at') or 0) > catalog.NOT_FREE_S
+
+
+def ranked(m, has_key, routes_mem, retry_dead=False, pref=None, now=None):
+    """([(class, route)] best first, [routes left out]) of one model: class 0 answered a long question before, 1 never tried, 2
+    failed before; a route whose last outcome will not change (PERMANENT) is left out and said, unless retry_dead. pref: the
+    host the round gave this model (Q3): first among the routes of its class"""
+    rs, skipped, now = [], [], now or time.time()
+    dead = ((m.get('probe') or {}).get('tries') or {})
+    for r in _routes(m, has_key):
+        last = routes_mem.get(f"{r['adapter']}|{r['model_id']}") or {}
+        gone = last.get('kind') if last.get('kind') in PERMANENT and not _lapsed(last, now) else dead.get(r['adapter']) if dead.get(r['adapter']) in PERMANENT else None
+        if gone and not retry_dead:
+            skipped.append({'host': r['adapter'], 'model_id': r['model_id'], 'kind': gone, 'detail': 'skipped: remembered from an earlier try (--retry-dead to try it)'})
+        else:
+            rs.append((0 if last.get('ok') else 1 if not last else 2, r))
+    return sorted(rs, key=lambda x: (x[0], 0 if pref and x[1]['adapter'] == pref else 1)), skipped
+
+
+def first_hosts(rs, held=lambda r: False):
+    """the hosts a model may be asked on first: those of its routes of the best class, the ones not held out first"""
+    if not rs:
+        return []
+    best = rs[0][0]
+    hosts = [r['adapter'] for c, r in rs if c == best and not held(r)]
+    return list(dict.fromkeys(hosts or [r['adapter'] for c, r in rs if c == best]))
+
+
+def _next(rest, hosts_of, used):
+    """Q3: of the models waiting, the one whose host has been given the fewest models so far, the smartest of them (the list is
+    in order of wit): (its index, its host). A model that goes to a host nobody was sent to yet always comes before one that
+    goes to a host already used, so five strong models of one host are not asked one after the other while the rest wait"""
+    best = None
+    for i, item in enumerate(rest):
+        hosts = hosts_of(item[2]) or ['']
+        host = min(hosts, key=lambda h: used.get(h, 0))
+        if best is None or used.get(host, 0) < best[0]:
+            best = (used.get(host, 0), i, host)
+            if best[0] == 0:
+                break
+    return best[1], best[2]
+
+
+def spread(items, hosts_of):
+    """Q3: items [(n, prefix, model)], smartest first, in the order they are asked, alternating hosts; and {canonical: host}"""
+    rest, used, order, assigned = list(items), {}, [], {}
+    while rest:
+        i, host = _next(rest, hosts_of, used)
+        item = rest.pop(i)
+        used[host] = used.get(host, 0) + 1
+        assigned[item[2]['canonical']] = host
+        order.append(item)
+    return order, assigned
+
+
+def estimate_requests(picked, has_key, n=BUDGET, need=None, mem=None, retry_dead=False):
+    """Q5: what the round will ask of each host, before it starts: {host: {'models', 'lo', 'hi'}}. Each model sends at least one
+    request and at most n (the cap of a question, None: no cap, hi is None); with `need` (the council) the first `need` models in
+    the order they are asked. A model with no route here is left out"""
+    routes_mem = (mem or {}).get('routes') or {}
+    hosts_of = lambda m: first_hosts(ranked(m, has_key, routes_mem, retry_dead)[0])
+    order, assigned = spread([(i + 1, p, m) for i, (p, m) in enumerate(picked)], hosts_of)
+    per = {}
+    for _, _, m in (order[:need] if need else order):
+        host = assigned.get(m['canonical'])
+        if host:
+            d = per.setdefault(host, {'models': 0, 'lo': 0, 'hi': 0})
+            d['models'] += 1
+            d['lo'] += 1
+            d['hi'] = None if n is None or d['hi'] is None else d['hi'] + n
+    return per
+
+
+def estimate_lines(per, n=BUDGET, need=None):
+    """the lines `--dry` and the start of a round print: the estimate of requests per host"""
+    from i18n import say
+    hi = lambda x: say('spawn.consult.est.nocap') if x is None else x
+    lines = [say('spawn.consult.est.head', n=hi(n)) + (say('spawn.consult.est.need', need=need) if need else '')]
+    for host, d in sorted(per.items(), key=lambda kv: -kv[1]['models']):
+        lines.append(say('spawn.consult.est.host_same' if d['lo'] == d['hi'] else 'spawn.consult.est.host', host=host, models=d['models'], lo=d['lo'], hi=hi(d['hi'])))
+    models = sum(d['models'] for d in per.values())
+    his = [d['hi'] for d in per.values()]
+    lo, top = sum(d['lo'] for d in per.values()), None if None in his else sum(his)
+    lines.append(say('spawn.consult.est.total_same' if lo == top else 'spawn.consult.est.total', models=models, hosts=len(per), lo=lo, hi=hi(top)))
+    return lines
+
+
 class Consult:
     def __init__(self, prompt, out, has_key, complete, deadline=None, workers=WORKERS, say=print, web=False, max_tokens=None,
-                 retry_dead=False, mem=None, limiter=None, catalog_mod=None, tools_impl=None, read=READ_LONG):
+                 retry_dead=False, mem=None, limiter=None, catalog_mod=None, tools_impl=None, read=READ_LONG, budget=BUDGET, effort='high'):
         self.prompt, self.out, self.has_key, self.complete = prompt, Path(out), has_key, complete
         self.deadline, self.workers, self.say, self.web, self.max_tokens = deadline, workers, say, web, max_tokens
         self.retry_dead, self.read, self.tools_impl = retry_dead, read, tools_impl
+        self.budget, self.effort = budget, effort                    # Q4: requests a question may send (None: no cap); Q10: the effort asked of the models
+        self.requests, self.used, self.assigned = {}, {}, {}            # Q5: requests sent per host; Q3: models given to each host, and which host each model was given
         self.mem_file = mem if mem is not None else mem_path()
         self.mem = load_mem(self.mem_file)
         self.mem.setdefault('routes', {})
@@ -218,17 +321,34 @@ class Consult:
             self.mem['routes'][f"{r['adapter']}|{r['model_id']}"] = {**what, 'at': time.time(), 'tokens_in': self.tokens_in}
 
     def order(self, m):
-        """the routes to try, the ones that answered a long question before first; a route that will not change is left out"""
-        rs, skipped = [], []
-        dead = ((m.get('probe') or {}).get('tries') or {})
-        for r in _routes(m, self.has_key):
-            last = self.mem['routes'].get(f"{r['adapter']}|{r['model_id']}") or {}
-            gone = last.get('kind') if last.get('kind') in PERMANENT else dead.get(r['adapter']) if dead.get(r['adapter']) in PERMANENT else None
-            if gone and not self.retry_dead:
-                skipped.append({'host': r['adapter'], 'model_id': r['model_id'], 'kind': gone, 'detail': 'skipped: remembered from an earlier try (--retry-dead to try it)'})
-            else:
-                rs.append((0 if last.get('ok') else 1 if not last else 2, r))
-        return [r for _, r in sorted(rs, key=lambda x: x[0])], skipped
+        """the routes to try, the ones that answered a long question before first, then the host the round gave this model (Q3); a
+        route that will not change is left out (one that asked money is tried again after a day, Q8)"""
+        rs, skipped = ranked(m, self.has_key, self.mem['routes'], self.retry_dead, self.assigned.get(m['canonical']))
+        return [r for _, r in rs], skipped
+
+    def hosts_of(self, m):
+        """the hosts this model may be asked on first (Q3): the best class of its routes, the ones the limiter holds out last"""
+        held = (lambda r: self.limiter.is_out(r['adapter'], r['model_id'])) if self.limiter is not None else (lambda r: False)
+        return first_hosts(ranked(m, self.has_key, self.mem['routes'], self.retry_dead)[0], held)
+
+    def take(self, queue):
+        """Q3: the next model of the waiting list [(n, prefix, model)] to ask: the one whose host has been given the fewest models so far
+        (the smartest of them); the host is remembered, so the route of this model starts there"""
+        i, host = _next(queue, self.hosts_of, self.used)
+        item = queue.pop(i)
+        self.used[host] = self.used.get(host, 0) + 1
+        self.assigned[item[2]['canonical']] = host
+        return item
+
+    def count(self, host):
+        """Q5: one more request sent to the host (told by the question's Budget at every request, whatever its reason)"""
+        with self.lock:
+            self.requests[host] = self.requests.get(host, 0) + 1
+
+    def tpm_of(self, host, mid):
+        """Q9: the tokens a minute the host takes for one request: what its headers said, else the figure known at the start; None unknown"""
+        from spawn import limiter as lim
+        return self.limiter.tpm_of(host, mid) if self.limiter is not None else lim.tpm_start(host)
 
     # ---- one model
     def ask_model(self, n, prefix, m):
@@ -240,7 +360,14 @@ class Consult:
             self.mem['seen'].setdefault(m['canonical'], time.time())
         routes, skipped = self.order(m)
         row['tries'] += skipped
+        from spawn.limiter import Budget
+        budget = Budget(self.budget, count=self.count)            # Q4: the requests of this question to the hosts, in one count
         for r in routes:
+            if budget.left() == 0:
+                from i18n import say
+                row['tries'].append({'host': r['adapter'], 'model_id': r['model_id'], 'kind': 'budget',
+                                     'detail': say('spawn.consult.budget', n=self.budget)})
+                break
             if self.limiter is not None and self.limiter.is_out(r['adapter'], r['model_id']):
                 until = max((u for p, _, mm, u in self.limiter.blocks() if p == r['adapter'] and mm in (r['model_id'], '*')), default=0)
                 row['tries'].append({'host': r['adapter'], 'model_id': r['model_id'], 'kind': 'quota',
@@ -251,7 +378,12 @@ class Consult:
                 row['tries'].append({'host': r['adapter'], 'model_id': r['model_id'], 'kind': 'too_large',
                                      'detail': f'not sent: question of ~{self.tokens_in} tokens, context {ctx}'})
                 continue
-            if self.ask_route(m, r, row, prefix):
+            tpm = self.tpm_of(r['adapter'], r['model_id'])
+            if tpm and self.tokens_in + TPM_ROOM > tpm:            # Q9: a request the host's minute cannot hold is refused whatever the wait: not sent
+                row['tries'].append({'host': r['adapter'], 'model_id': r['model_id'], 'kind': 'too_large',
+                                     'detail': f'not sent: question of ~{self.tokens_in} tokens, the host takes {int(tpm)} tokens a minute'})
+                continue
+            if self.ask_route(m, r, row, prefix, budget, tpm):
                 break
         if row['status'] != 'ok':
             row['status'] = 'truncated' if any(t.get('kind') == 'truncated' for t in row['tries']) else 'failed'
@@ -259,9 +391,13 @@ class Consult:
         self.write_state()
         return row
 
-    def ask_route(self, m, r, row, prefix):
+    def ask_route(self, m, r, row, prefix, budget=None, tpm=None):
         host, mid = r['adapter'], r['model_id']
         cap = self.max_tokens or r.get('max_out') or MAX_OUT
+        room = (int(tpm) - self.tokens_in) if tpm else None
+        clamped = bool(room and cap > room)
+        if clamped:
+            cap = room                                      # Q9: input and output together must fit the host's minute: asked so, not refused and corrected
         gateway = self.mem['gateway'].get(host) or GATEWAY_S.get(host)
         limit = min(x for x in (self.deadline, gateway and gateway - 15) if x) if (self.deadline or gateway) else None
         if gateway and not self.deadline:
@@ -281,10 +417,14 @@ class Consult:
             if timer:
                 timer.start()
             try:
-                got = self.complete(host, mid, msgs, tools=tools, max_tokens=cap, attempts=2, stop=stop, effort='high',
-                                    on_delta=on_delta, read=self.read, tokens=self.tokens_in + min(cap, 8192))
+                got = self.complete(host, mid, msgs, tools=tools, max_tokens=cap, attempts=2, stop=stop, effort=self.effort,
+                                    on_delta=on_delta, read=self.read, tokens=self.tokens_in + min(cap, 8192),
+                                    **({'budget': budget} if budget is not None else {}))
             except Exception as exc:                  # one route failing must not stop the others: why it fell is kept
                 kind, detail = _kind_of(exc), ' '.join(str(getattr(exc, 'detail', exc)).split())
+                if kind == 'budget':                  # Q4: the question used its requests: not the route's fault, nothing remembered of it
+                    row['tries'].append({'host': host, 'model_id': mid, 'kind': 'budget', 'detail': detail[:300], 's': round(time.time() - t0)})
+                    return False
                 if fired.is_set():
                     kind, detail = 'deadline', f'deadline of {int(limit)} s reached' + (f' ({host} gateway limit)' if gateway and limit < (self.deadline or 1e9) else '')
                     part = (getattr(exc, 'partial', None) or {}).get('text') or ''
@@ -294,7 +434,9 @@ class Consult:
                     with self.lock:
                         self.mem['gateway'][host] = int(_GATEWAY.search(detail)[1])
                     kind = 'gateway'
-                elif kind == 'no_output' and cap < MAX_CAP and 'cap' not in retried:
+                elif kind == 'account' and hasattr(exc, 'hint'):
+                    detail = f'{exc.hint(host)} [{detail}]'      # Q7: what the user does about it, before what the host said
+                elif kind == 'no_output' and cap < MAX_CAP and not clamped and 'cap' not in retried:
                     retried.add('cap')                  # it thought until the output ended: once more with twice the room
                     cap = min(cap * 2, MAX_CAP)
                     row['notes'].append(f'{host}: the thought used the whole output; asked again with max_tokens {cap}')
@@ -326,6 +468,8 @@ class Consult:
             row['usage'], row['finish'] = got.get('usage'), finish
             if calls and tools:                       # M1: the searches it asked for, then the answer
                 rounds += 1
+                if budget is not None:
+                    budget.refill()                   # Q4: a search round is the same question going on, not a retry: the count starts again
                 msgs.append(got['message'])
                 from spawn import web
                 for c in calls:
@@ -353,7 +497,7 @@ class Consult:
                 kind, detail = 'tool_text', f'the answer is a tool call written as text ({len(text)} characters)'
             elif finish == 'length':
                 self.save(m, row, prefix, text, partial=True)
-                if cap < MAX_CAP and 'length' not in retried:
+                if cap < MAX_CAP and not clamped and 'length' not in retried:
                     retried.add('length')
                     row['notes'].append(f'{host}: cut at max_tokens {cap}; asked again with {min(cap * 2, MAX_CAP)}')
                     cap = min(cap * 2, MAX_CAP)
@@ -394,6 +538,10 @@ class Consult:
                 todo.append((i + 1, prefix, m))
         if prev and len(todo) < len(picked):
             self.say(f"{len(picked) - len(todo)} answered before: asking only the {len(todo)} left")
+        if todo:                                      # Q5: what the round will ask of each host, said before the first request
+            for line in estimate_lines(estimate_requests([(p, m) for _, p, m in todo], self.has_key, self.budget, need, self.mem, self.retry_dead),
+                                       self.budget, need):
+                self.say(line)
         stop_live = threading.Event()
 
         def live():
@@ -407,6 +555,8 @@ class Consult:
         ticker.start()
         try:
             if need is None:
+                todo, given = spread(todo, self.hosts_of)         # Q3: the hosts alternate, so the first workers are not all in the line of one host
+                self.assigned.update(given)
                 with ThreadPoolExecutor(max_workers=self.workers) as pool:
                     list(pool.map(lambda x: self.ask_model(*x), todo))
             else:
@@ -427,7 +577,7 @@ class Consult:
                 with lock:
                     if not queue or good() + busy[0] >= need:
                         return
-                    item = queue.pop(0)
+                    item = self.take(queue)                       # Q3: the next on a host that has had the fewest, the smartest of them
                     busy[0] += 1
                 try:
                     self.ask_model(*item)
@@ -450,6 +600,10 @@ class Consult:
             self.say(f"{r['n']:>2} {r['model'][:34]:<34} {(r.get('route') or 'NO ANSWER')[:34]:<34} {r.get('s') if r.get('s') is not None else '':>6} "
                      f"{r.get('chars', 0):>6} {str(r.get('finish') or '')[:8]:<8} {r.get('searches', 0):>4}  {why[:160]}")
         self.say(f"{sum(r.get('status') == 'ok' for r in rows)}/{len(rows)} answers in {self.out}")
+        if self.requests:                             # Q5: what was really sent, host by host
+            from i18n import say
+            self.say(say('spawn.consult.requests', hosts=', '.join(f'{h} {n}' for h, n in sorted(self.requests.items(), key=lambda kv: -kv[1])),
+                         n=sum(self.requests.values())))
         return rows
 
 

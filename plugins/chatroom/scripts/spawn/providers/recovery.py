@@ -88,11 +88,14 @@ def accept_repair(prefix, candidate, schema):
     return None
 
 
-def complete(provider, model, messages, *, tools=None, key=None, stop=None, limiter=None, tokens=None, attempts=None, **kw):
+def complete(provider, model, messages, *, tools=None, key=None, stop=None, limiter=None, tokens=None, attempts=None, budget=None, on_turn=None, **kw):
     """the whole answer of one step of a role: limiter, resume of a broken stream, repair of broken tool JSON.
     tokens: what the first request counts against tokens per minute (input + max_tokens), when the caller counts it better
     than the estimate here. attempts: the limiter's tries for a wait-fixable failure (10 by default; fewer when the
-    caller has another host for this model). Returns chat()'s result; raises errors.ProviderError for what neither a wait nor a repair can fix"""
+    caller has another host for this model). budget: a limiter.Budget spent at every request sent to the host, whatever its reason
+    (the first, a retry, a correction, a resume, the empty answer asked again, a repair); when it is spent the next one is not sent
+    (ProviderError 'budget'). on_turn: told once, when the first request has its turn on the host (its wait in the line is over).
+    Returns chat()'s result; raises errors.ProviderError for what neither a wait nor a repair can fix"""
     lim = limiter or LIMITER
     spare = []
     if key is None:
@@ -101,17 +104,23 @@ def complete(provider, model, messages, *, tools=None, key=None, stop=None, limi
         if not ks:
             raise errors.ProviderError('auth', None, None, f'no key for {provider}')
         key, kw['extra'], spare = ks[0]['key'], kw.get('extra') or ks[0]['extra'], ks[1:]
-    budget = int(kw.get('max_tokens') or 4096)        # what a request counts against tokens per minute: its input and its max_tokens
+    room = int(kw.get('max_tokens') or 4096)          # what a request counts against tokens per minute: its input and its max_tokens
+    told = []
+
+    def turn():
+        if on_turn and not told:
+            told.append(1)
+            on_turn()
 
     def call(msgs, t):
         nonlocal key
         while True:
             try:
-                return lim.run(provider, key, model, lambda: openai_compat.chat(provider, model, msgs, tools=t, key=key, stop=stop, **kw), stop,
-                               tokens=tokens if tokens and msgs is messages else openai_compat.estimate_tokens(msgs, t) + budget,
-                               attempts=attempts)
+                return lim.run(provider, key, model, lambda: openai_compat.chat(provider, model, msgs, tools=t, key=key, stop=stop, budget=budget, **kw), stop,
+                               tokens=tokens if tokens and msgs is messages else openai_compat.estimate_tokens(msgs, t) + room,
+                               attempts=attempts, budget=budget, on_turn=turn if on_turn else None)
             except errors.ProviderError as e:
-                if e.kind not in ('quota', 'payment') or not spare:
+                if e.kind not in ('quota', 'payment', 'account') or not spare:      # account: this key's balance, plan or link; the second key is another account
                     raise
                 nxt = spare.pop(0)                    # the second key of the provider, before the host is called out of quota
                 key, kw['extra'] = nxt['key'], nxt['extra'] or kw.get('extra')
@@ -145,8 +154,8 @@ def complete(provider, model, messages, *, tools=None, key=None, stop=None, limi
         # nothing visible came out (the reasoning ate the budget, or an empty answer, 9 times in 10 on one host): once more
         # with the thinking off where the provider has a switch, and twice the budget; still nothing, and the role moves on
         kw2 = {**kw, 'effort': 'off', 'max_tokens': 2 * int(kw.get('max_tokens') or 4096)}
-        again = lim.run(provider, key, model, lambda: openai_compat.chat(provider, model, messages, tools=tools, key=key, stop=stop, **kw2), stop,
-                        tokens=openai_compat.estimate_tokens(messages, tools) + kw2['max_tokens'], attempts=attempts)
+        again = lim.run(provider, key, model, lambda: openai_compat.chat(provider, model, messages, tools=tools, key=key, stop=stop, budget=budget, **kw2), stop,
+                        tokens=openai_compat.estimate_tokens(messages, tools) + kw2['max_tokens'], attempts=attempts, budget=budget)
         if not (again['text'] or '').strip() and not again['tool_calls']:
             raise errors.ProviderError('no_output', None, None, 'the reasoning used the whole output budget', again)
         result = again
