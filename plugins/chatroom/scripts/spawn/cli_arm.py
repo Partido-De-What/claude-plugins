@@ -1,5 +1,5 @@
 """H4/H8: the official-CLI arm of `spawn consult` and `spawn council`: the same question to the coding CLIs already installed and
-logged in on this computer (`--cli copilot,kilo`, or `--cli all`), beside the free models, as `claude_arm` does for `claude -p`.
+logged in on this computer (`--cli copilot,pi`, or `--cli all`), beside the free models, as `claude_arm` does for `claude -p`.
 
 One adapter, one table. The rules, each held by a test (smoke_137_h.py):
 - only a CLI that is installed (shutil.which); the plugin installs nothing; one that is not logged in says so in its row;
@@ -31,15 +31,16 @@ TABLE = {
     'copilot': dict(exe=('copilot',), args=lambda p: [
         '-p', p, '-s', '--no-color', '--no-ask-user', '--no-custom-instructions', '--disable-builtin-mcps', '--no-remote',
         '--no-auto-update', '--available-tools=', '--deny-tool=shell', '--deny-tool=write']),
-    'kilo': dict(exe=('kilo',), args=lambda p: ['run', p]),                       # without --auto a permission request is rejected
     'pi': dict(exe=('pi',), args=lambda p: ['--print', p, '--no-tools']),
     'codebuddy': dict(exe=('codebuddy',), args=lambda p: ['-p', p, '--tools', '']),
-    'qoder': dict(exe=('qodercli', 'qoder'), args=lambda p: [
-        '-p', p, '--permission-mode', 'dont_ask', '--disallowed-tools', 'Write,Edit,Bash']),
+    'qoder': dict(exe=('qodercli', 'qoder'), args=lambda p: [       # --tools "" turns off every built-in tool, --strict-mcp-config every MCP server (docs.qoder.com/cli/cli-reference)
+        '-p', p, '--tools', '', '--strict-mcp-config', '--permission-mode', 'dont_ask']),
     'kiro': dict(exe=('kiro-cli',), args=lambda p: ['chat', '--no-interactive', p], off=True),
     'cursor': dict(exe=('cursor-agent', 'agent'), args=lambda p: ['-p', p, '--mode', 'ask', '--output-format', 'text'], off=True),
 }
-EXCLUDED = ('opencode', 'cline', 'hermes')       # no documented way to run with the tools off: the reason is the locale key cli.why.<name>
+EXCLUDED = ('kilo', 'opencode', 'cline', 'hermes')   # no documented way to run with the tools off: the reason is the locale key spawn.cli.why.<name>
+# a name any program can have must be the CLI: its resolved path or the text of its shim holds this word (an IDE's `qoder`, another `agent`, another `pi`)
+GENERIC = {'qoder': 'qodercli', 'agent': 'cursor', 'pi': 'pi-coding-agent'}
 
 
 def warned_path():
@@ -56,23 +57,45 @@ def pick(spec, which=shutil.which):
         if n == 'all':
             names += [k for k, c in TABLE.items() if not c.get('off') and k not in names]
         elif n in EXCLUDED:
-            notes.append(t('cli.excluded', name=n, why=t('cli.why.' + n)))
+            notes.append(t('spawn.cli.excluded', name=n, why=t('spawn.cli.why.' + n)))
         elif n in TABLE:
             names += [n] if n not in names else []
         else:
-            raise ValueError(t('cli.unknown', name=n, known=', '.join(list(TABLE) + ['all'])))
+            raise ValueError(t('spawn.cli.unknown', name=n, known=', '.join(list(TABLE) + ['all'])))
     ready = [n for n in names if exe_of(n, which)]
     gone = [n for n in names if n not in ready]
     if gone:
-        notes.append(t('cli.missing', names=', '.join(gone)))
+        notes.append(t('spawn.cli.missing', names=', '.join(gone)))
     if not ready:
-        notes.append(t('cli.none'))
+        notes.append(t('spawn.cli.none'))
     return ready, notes
 
 
+def looks_like(exe, path):
+    """a generic name (pi, agent, qoder) is the CLI only when its resolved path or its shim names it"""
+    mark = GENERIC.get(exe)
+    if not mark:
+        return True
+    p = Path(path)
+    text = str(p.resolve()).lower()
+    try:
+        if p.suffix.lower() in ('.cmd', '.bat', '.ps1', '.sh', '') and p.stat().st_size < 65536:
+            text += p.read_text(errors='replace').lower()
+    except OSError:
+        pass
+    return mark in text
+
+
 def exe_of(name, which=shutil.which):
-    """the full path of the CLI, or None when it is not installed"""
-    return next((p for p in (which(e) for e in TABLE[name]['exe']) if p), None)
+    """the full path of the CLI, or None when it is not installed. Looked up only in the absolute folders of PATH, never in the
+    working folder (on Windows a copilot.cmd put in a project would otherwise be run), and a generic name must pass looks_like"""
+    here = Path.cwd().resolve()
+    safe = os.pathsep.join(d for d in os.environ.get('PATH', '').split(os.pathsep) if d and Path(d).is_absolute() and Path(d).resolve() != here)
+    for e in TABLE[name]['exe']:
+        found = which(e, path=safe)
+        if found and Path(found).resolve().parent != here and looks_like(e, found):
+            return found
+    return None
 
 
 def argv_of(path, args):
@@ -100,7 +123,7 @@ def _run(argv, cwd, timeout):
 
 
 def warn_first(name, say=print, path=None):
-    """the first time Kiro or Cursor is asked, a warning from their terms (the text is the locale key cli.warn.<name>); True when shown"""
+    """the first time Kiro or Cursor is asked, a warning from their terms (the text is the locale key spawn.cli.warn.<name>); True when shown"""
     if not TABLE[name].get('off'):
         return False
     path = Path(path or warned_path())
@@ -110,7 +133,7 @@ def warn_first(name, say=print, path=None):
         seen = set()
     if name in seen:
         return False
-    say(t('cli.warn.' + name))
+    say(t('spawn.cli.warn.' + name))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('\n'.join(sorted(seen | {name})), encoding='utf-8')
@@ -131,20 +154,24 @@ def ask(name, prompt, out, runner=None, which=shutil.which, timeout=TIMEOUT, min
         row['tries'].append({'kind': kind, 'detail': detail})
         return row
 
+    kept = out / f'cli-{name}.md'
+    if kept.is_file() and kept.stat().st_size >= min_chars:      # a rerun of the same command keeps what was answered, as the claude arm does; shortcut: the kept file is not compared with the question, a new question wants a new OUT_DIR
+        row.update(status='ok', file=kept.name, chars=kept.stat().st_size, s=0, kept=True)
+        return row
     if not path:
-        return fail('missing', t('cli.missing', names=name))
+        return fail('missing', t('spawn.cli.missing', names=name))
     if len(prompt) > MAX_ARG:
-        return fail('too_long', t('cli.tooLong', n=len(prompt), max=MAX_ARG))
+        return fail('too_long', t('spawn.cli.tooLong', n=len(prompt), max=MAX_ARG))
     args = spec['args']('Question:\n' + prompt if prompt.lstrip().startswith('-') else prompt)
     argv = argv_of(path, args)
     if argv is None:
-        return fail('unsafe_arg', t('cli.unsafeArg', name=name))
+        return fail('unsafe_arg', t('spawn.cli.unsafeArg', name=name))
     t0 = time.time()
     with tempfile.TemporaryDirectory(prefix=f'cli-arm-{name}-') as cwd:
         try:
             code, text, err = (runner or _run)(argv, cwd, timeout)
         except subprocess.TimeoutExpired:
-            return fail('timeout', t('cli.timeout', s=timeout))
+            return fail('timeout', t('spawn.cli.timeout', s=timeout))
         except OSError as exc:
             return fail('start', str(exc))
     text = ANSI.sub('', text).strip()
@@ -152,7 +179,7 @@ def ask(name, prompt, out, runner=None, which=shutil.which, timeout=TIMEOUT, min
     if code != 0 or len(text) < min_chars:
         tail = ANSI.sub('', err or text).strip()[-300:]
         if LOGIN.search(tail):
-            return fail('login', t('cli.login', exe=row['route']))
+            return fail('login', t('spawn.cli.login', exe=row['route']))
         return fail('exit' if code else 'short', f'exit {code}, {len(text)} characters: {tail}')
     file = f'cli-{name}.md'
     (out / file).write_text(f"# cli:{name}\n\n{row['route']} · {row['s']} s\n\n{text}\n", encoding='utf-8')
@@ -167,6 +194,6 @@ def run(names, prompt, out, say=print, runner=None, which=shutil.which, warned=N
         warn_first(n, say, warned)
         r = ask(n, prompt, out, runner=runner, which=which, **kw)
         rows.append(r)
-        say(t('cli.rowOk', name=n, s=r['s'], chars=r['chars'], file=r['file']) if r['status'] == 'ok'
-            else t('cli.rowFailed', name=n, kind=r['tries'][-1]['kind'], detail=r['tries'][-1]['detail']))
+        say(t('spawn.cli.rowKept', name=n, file=r['file']) if r.get('kept') else t('spawn.cli.rowOk', name=n, s=r['s'], chars=r['chars'], file=r['file']) if r['status'] == 'ok'
+            else t('spawn.cli.rowFailed', name=n, kind=r['tries'][-1]['kind'], detail=r['tries'][-1]['detail']))
     return rows

@@ -6946,7 +6946,7 @@ def _main():
     p.add_argument('--deadline', type=int, help='spawn consult/council: seconds for one route (none by default)')
     p.add_argument('--max-tokens', type=int, help='spawn consult/council: output asked (by default the most the host takes)')
     p.add_argument('--claude', help='spawn consult/council: ask the same of claude -p with web search, with this full model id')
-    p.add_argument('--cli', help='spawn consult/council: ask the same of the installed official CLIs, tools off: NAMES (copilot,kilo,pi,codebuddy,qoder; kiro and cursor only when named) or all')
+    p.add_argument('--cli', help='spawn consult/council: ask the same of the installed official CLIs, tools off: NAMES (copilot,pi,codebuddy,qoder; kiro and cursor only when named) or all')
     p.add_argument('--n', type=int, help='spawn council: how many models must answer (10 by default)')
     p.add_argument('--clear', nargs='?', const='', help='spawn blocks: take the limiter blocks off (of one host, or all)')
     p.add_argument('--common', action='store_true',
