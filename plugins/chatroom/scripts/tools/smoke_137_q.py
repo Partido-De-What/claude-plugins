@@ -1255,6 +1255,82 @@ if section('c6'):
         left.set()
 
     attempt('C6 the tail of a council', c6)
+# ------------------------------------------------------------------------------------------------ C1 over a real socket (localhost only)
+if section('c1s'):
+    def c1s():
+        import http.server
+        import httpx
+        release = threading.Event()
+
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *a):
+                pass
+
+            def handle_one_request(self):                         # a client that left is not an error worth printing
+                try:
+                    super().handle_one_request()
+                except OSError:
+                    self.close_connection = True
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('content-length') or 0))
+                self.send_response(200)
+                self.send_header('content-type', 'text/event-stream')
+                self.send_header('transfer-encoding', 'chunked')
+                self.end_headers()
+
+                def chunk(raw):
+                    self.wfile.write(f'{len(raw):x}\r\n'.encode() + raw + b'\r\n')
+                    self.wfile.flush()
+                try:
+                    if self.path == '/silent':
+                        release.wait(30)
+                    elif self.path == '/ka':
+                        chunk(b'data: ' + json.dumps({'choices': [{'delta': {'content': 'hi '}}]}).encode() + b'\n\n')
+                        while not release.wait(0.05):
+                            chunk(b': keep-alive\n\n')
+                    else:
+                        chunk(b'data: ' + json.dumps({'choices': [{'delta': {'content': 'fine'}, 'finish_reason': 'stop'}], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1}}).encode() + b'\n\n')
+                        chunk(b'data: [DONE]\n\n')
+                        chunk(b'')
+                except OSError:
+                    pass
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{srv.server_address[1]}'
+
+        def go(path, stall, stop=None):
+            answer = openai_compat.Answer()
+            try:
+                with httpx.Client(timeout=httpx.Timeout(30.0, connect=5.0)) as c:
+                    openai_compat._stream(c, base + path, {}, {'stream': True}, answer, None, stop, stall)
+                return None, answer
+            except errors.ProviderError as e:
+                return e, answer
+        def guarded(*a):
+            res, ended = run_guarded(lambda: go(*a), 30)
+            return (res or (None, openai_compat.Answer())), ended
+        try:
+            (r, _), ended = guarded('/silent', (0.4, 5.0))
+            ok('C1 real socket: a connection that sends no byte is left after the first-byte time', ended and r is not None and r.kind == 'stall' and 'no byte' in r.detail, r)
+            (r, _), ended = guarded('/ka', (5.0, 0.5))
+            ok('C1 real socket: only keep-alives after some text is a stall, and the text is kept', ended and r is not None and r.kind == 'stall' and r.partial and r.partial['text'] == 'hi ', r)
+            stop = threading.Event()
+            timer = threading.Timer(0.3, stop.set)
+            timer.start()
+            (r, _), ended = guarded('/silent', (60.0, 60.0), stop)
+            timer.cancel()
+            ok('C1 real socket: the stop of the caller is heard on a silent connection', ended and r is not None and r.kind == 'stopped', r)
+            (r, answer), ended = guarded('/ok', (5.0, 5.0))
+            ok('C1 real socket: an answer that comes whole passes through the reader unchanged', ended and r is None and answer.result()['text'] == 'fine', (r, answer.text))
+        finally:
+            release.set()
+            srv.shutdown()
+
+    attempt('C1 real socket', c1s)
 # ==== R2 END
 
 
