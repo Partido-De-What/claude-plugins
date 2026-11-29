@@ -50,7 +50,7 @@ def streak(aid, tool):
         return None
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'additionalContext':
             f'[chatroom: {n} reads in a row without a change or a message. Each one stays in your context. Conclude: '
-            f'write what you found, change what you meant to change, or ask the one who knows.]'}}
+            f'write what you found (a line in your notebook counts), change what you meant to change, or ask the one who knows.]'}}
 
 
 def answer(ev):
