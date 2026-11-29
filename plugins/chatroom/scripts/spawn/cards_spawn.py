@@ -82,7 +82,7 @@ def prepare(keys_status, tools, skipped, full=False):
             state, value = 'warn', say('spawn.prep.skipped')
         else:
             value = p.get('offer', '') + (' · ' + say('spawn.prep.keys', n=len(states)) if states else
-                                          ' · ' + say('spawn.prep.nokey') if p.get('nokey') else '')
+                                          ' · ' + say('spawn.prep.noKey') if p.get('nokey') else '')
             missing += state in ('bad', 'wait')
         if p.get('privacy') in priv:             # H3: what the host does with the prompts, said before the key is pasted
             value += ' · ' + say('spawn.prep.priv', text=p.get('privacy_note') or priv[p['privacy']])

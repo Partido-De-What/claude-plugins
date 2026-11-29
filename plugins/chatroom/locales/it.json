@@ -2293,7 +2293,7 @@
  "spawn.prep.privStaff": "lo staff può leggere le conversazioni",
  "spawn.prep.privNone": "dice che non tiene nulla e non ci allena modelli",
  "spawn.prep.privGeneral": "Gli host gratis spesso tengono quello che mandi, e alcuni lo leggono: non mandare segreti. Dove le pagine dell'host lo dicono, la riga è sotto il suo nome.",
- "spawn.prep.nokey": "non serve nessuna chiave",
+ "spawn.prep.noKey": "non serve nessuna chiave",
  "spawn.prep.unconfirmed": "non confermato: {why}",
  "spawn.prep.notFree": "Non più gratis, quindi non usati (la tua chiave resta salvata): {names}",
  "spawn.prep.started": "Il catalogo è in chat (#{n}).",

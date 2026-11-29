@@ -11,7 +11,7 @@ a good key from a bad one. Subscription providers (ChatGPT, Copilot, Kimi Code, 
 
 Fields added in 1.3.7: not_free = the reason a host is not counted as free any more (a payment method is needed, the free
 models need another tool): its keys stay in the setup card with the reason, but keys.load() gives nothing for it, so no
-free route uses it; nokey = the host answers without any key (keys.load() gives an empty key); limits = (requests a
+free route uses it; nokey = the host answers without any key (keys.load() gives an empty key; unlike 'anon', a key that is optional and dropped when the host refuses it); limits = (requests a
 minute, in flight, 'key' or 'model') for the limiter, daily / monthly / tpd = the published caps (requests, tokens);
 free_ids = a regex of the model ids that are free (also where the list has prices), free_max_out = free up to this price
 per 1M output tokens; privacy = what the host does with the prompts ('trains', 'logs', 'staff' or 'none'; '' = its pages do

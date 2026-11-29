@@ -225,7 +225,7 @@ def refresh(cat, provider_ids, list_models, now=None, force=False, progress=None
     return cat
 
 
-def route_proof(m, r, now=None):
+def route_proof(m, r):
     """H6: what the last REAL try of a route says, {'state': 'ok' | 'failed' | 'never', 'at', 'why'}. The ping a list read leaves
     on a route is the latency of the list, not a try (no 'real'); a real ping and the model's probe are. 'never': only the
     host's list says the model is free"""
