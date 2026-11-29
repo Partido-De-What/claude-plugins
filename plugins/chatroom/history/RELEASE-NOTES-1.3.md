@@ -133,8 +133,40 @@ From a night of a research room.
 - **Small ones.** A message that tags agents in wait is no longer said to tag nobody; a pipe of the releasing command is
   not listed as a leftover process; an Italian sentence of `lessons propose` reads right.
 
+## 1.3.7
+
+Five models of the same host asked at once burned its quota, and half of what a room can do was not written anywhere
+you would look. Both fixed, after reading how other projects make their calls.
+
+- **One request in flight per host.** Hosts take turns, a question has one cap of requests (`--once` for a single try),
+  you see the requests per host before and after, and `spawn caps` changes the number. Blocks are shared between
+  processes, a `Retry-After` over 60 seconds closes the route, and an account problem tries the second key.
+- **Silent streams are left.** Where the model has another route, a stream with no byte for 180 seconds, or only
+  keep-alives for 300, is left, and so is a host that asks more than 10 seconds of waiting. What arrived is kept.
+- **A council that ends.** A model late by 120 seconds gets a spare, and once the quorum is in the last ones have 120
+  seconds. A failure caused by the question no longer demotes a route.
+- **Errors read for what they are.** Retired model, bad key, context overflow in each host's words, too many concurrent
+  requests. What a refusal taught about a model and host is kept for seven days.
+- **Roles that do not go round in circles.** A refused request is not tried on every host. A role that repeats one call
+  is told, then hands over, then stops. Context is measured from the tokens the host declares, and a handover that fails
+  no longer kills the role.
+- **Eight more hosts.** OVHcloud without a key, and seven with a free registration. Where a host's pages do
+  not say something, the setup card says so, together with what the host does with your prompts. Cerebras, Hugging Face,
+  OpenCode Zen and Poolside are no longer counted as free.
+- **Official CLIs as an arm.** `consult` and `council --cli` can ask the CLIs you have installed: empty temporary
+  folder, tools off, no auto-approve flag.
+- **Every function in one place.** `chat.py help features`, one line each with where to read more.
+- **From the room that built this release.** `task done` no longer judges files in the wrong folder, the banner of the
+  lead no longer comes back for a message already answered, the notebook note comes after the result, a held proof says
+  what it lacked, the digest is cut at a word with its message number, a wrong option prints one short error instead of
+  every option, `spawn caps`, `blocks` and `consult` need no room, `config rtk=off` leaves your commands as they are, and
+  on Windows a role no longer stops because its file was open for a moment.
+
 ## What I did not do
 
 - The gate runs only on the timed wakes of the relay; messages that need the lead still wake it at once.
 - The END line is asked in the prompt and once more at the hand-back: an agent that still skips it has no line in the closing, nothing is invented.
 - The update check needs the network: offline, the room starts as before.
+- Daily and monthly request counters: the published caps are written down for each host, nothing counts against them yet.
+- The new hosts and the official CLIs are tested against their published pages and fake answers; of the CLIs, only Copilot was run for real.
+- The 180 and 300 second limits were not tried on a really slow model.
