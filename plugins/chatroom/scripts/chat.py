@@ -172,9 +172,9 @@ sys.stderr.reconfigure(encoding='utf-8')            # sys.exit messages go to st
 PALETTE = ['#1fa855', '#027eb5', '#d9730d', '#8e44ad', '#c0392b', '#16a085', '#b7950b', '#6c5ce7', '#e84393', '#0984e3']
 LOOK_KEYS = {'title': str, 'subtitle': str, 'icon': str, 'accent': str, 'theme': str, 'wallpaper': str, 'lang': str,
              'heartbeat': int, 'lead_pace': int, 'lead_pace_runs': int, 'topic_profile': str, 'lead_pace_start': int, 'lead_warmup': int, 'user_name': str, 'topic': str, 'budget_calls': int, 'closing_gate': int, 'compress': int, 'guard': str,
-             'cache_ttl': str, 'thumbs': int, 'vision': int, 'idlefree': str, 'demo': str}
+             'cache_ttl': str, 'thumbs': int, 'vision': int, 'idlefree': str, 'demo': str, 'rtk': str}
 CHOICES = {'theme': ('auto', 'light', 'dark'), 'wallpaper': ('dots', 'plain', 'grid'), 'lang': ('en', 'it'), 'guard': ('on', 'off'), 'cache_ttl': ('5m', '1h'), 'idlefree': ('on', 'off'),
-           'demo': ('on', 'off')}
+           'demo': ('on', 'off'), 'rtk': ('on', 'off')}
 COLOR = re.compile(r'#[0-9a-fA-F]{6}\Z')
 IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
                '.gif': 'image/gif'}
@@ -733,17 +733,22 @@ def file_stamp(path):
     return f'📎 {p.name} sha256:{hashlib.sha256(data).hexdigest()[:12]} ({len(data)} bytes)'
 
 
-def digest_of(msgs):
+def digest_of(msgs, num=False):
     """one author's latest messages in a few words: its latest structured state (pct, next, needs, done) if it has one,
-    else its latest line"""
-    st = next((m['state'] for m in reversed(msgs) if isinstance(m.get('state'), dict) and 'pct' in m['state']), None)
-    if st:
+    else its latest line, cut at a word with an ellipsis. num: the number of the message it comes from goes first, the one
+    to open with read --range (I10: a line cut in the middle of a word, with nothing to open it by)"""
+    src = next((m for m in reversed(msgs) if isinstance(m.get('state'), dict) and 'pct' in m['state']), None)
+    if src:
+        st = src['state']
         bits = [f"{st['pct']}%"] + [f"{say('chat.word.lbl.' + k)} {st[k][:60]}" for k in ('step', 'done', 'risks', 'next', 'needs') if st.get(k)]
         if st.get('evidence'):
             bits.append(say('chat.word.lbl.evidence') + ' ' + '; '.join(st['evidence'])[:80])
-        return ' · '.join(bits)
-    lines = (msgs[-1].get('text') or '').strip().splitlines()
-    return lines[0][:90] if lines else ''
+        body = ' · '.join(bits)
+    else:
+        src = msgs[-1]
+        lines = (src.get('text') or '').strip().splitlines()
+        body = cut(lines[0], 90) if lines else ''
+    return f"#{src['n']}: {body}" if num else body
 
 
 def ping_tool(roster):
@@ -1575,6 +1580,10 @@ class Room:
             cur = self.cursor(name)
             if items[-1]['n'] > cur and not any(cur < m['n'] < first and m['from'] != name for m in every):
                 self.set_cursor(name, items[-1]['n'])
+            path = self.dir / f'missed_{name}.json'          # shown in full here, with the place left where it was: not "missed" at the next command (I9)
+            left = [x for x in read_json(path, []) if x not in {m['n'] for m in items}]
+            if path.exists():
+                write_atomic(path, json.dumps(left))
 
     def read(self, name, focus=False):
         items = self.messages()
@@ -1611,7 +1620,7 @@ class Room:
             by = {}
             for m in rest:
                 by.setdefault(m['from'], []).append(m)
-            parts = [f"{k} {len(v)} (#{v[0]['n']}-#{v[-1]['n']}, last: {digest_of(v)})" for k, v in by.items()]
+            parts = [f"{k} {len(v)} (#{v[0]['n']}-#{v[-1]['n']}, last {digest_of(v, True)})" for k, v in by.items()]
             print(say('chat.say.read.other_messages_not_for', len_rest=len(rest)) + '; '.join(parts)
                   + say('chat.say.read.for_details_read_range'), flush=True)
             for m in rest:                            # a plan or a vote spoken of further down: at least its first line
@@ -1950,9 +1959,7 @@ def cmd_post(room, a, text=None):
             and find_command(word, room.config().get('lang', 'en'), modes=True)):
         a.pairs = [word]                              # E2: a quick command posted as text went in as plain words, the mode stayed "choose" and nothing said so
         return cmd_command(room, a)
-    aid = room.roster().get(a.name or '')
-    if aid:                                           # idea 3: a message ends a run of reads
-        (room.dir / f'reads_{aid}.txt').unlink(missing_ok=True)
+    end_read_run(room, a.name)                        # idea 3: a message ends a run of reads
     if a.idle and a.status:                           # an idle is a status with a wait: nothing to refuse, its text stays
         a.status = False
     if sum(map(bool, (a.status, a.idle, a.finding))) > 1:
@@ -2479,11 +2486,14 @@ class Board:
                 t = self.find(b, expect[0])
                 if t.get('v', 1) != expect[1]:
                     raise ValueError(say('chat.err.change.stale_version', id=t['id'], v=t.get('v', 1), seen=expect[1]))
-            was = {t['id']: (json.dumps(t, sort_keys=True), self.holder(t)) for t in b['tasks']}
+            # the hold of `task done` (the `grounded` mark) is the agent's own: it is saved but is no change somebody else must read again,
+            # so the version the agent read is still the one it can act on (it was refused with its own version after a hold)
+            same = lambda t: json.dumps({k: v for k, v in t.items() if k != 'grounded'}, sort_keys=True)
+            was = {t['id']: (same(t), self.holder(t)) for t in b['tasks']}
             line = fn(b)
             for t in b['tasks']:
                 old = was.get(t['id'])
-                if old and old[0] == json.dumps(t, sort_keys=True):
+                if old and old[0] == same(t):
                     continue
                 t['v'] = t.get('v', 1) + 1 if old else 1
                 if t['state'] != 'open':
@@ -2638,7 +2648,7 @@ class Board:
             seen = sorted(artifacts(proof))
             self.change(lambda b: self.find(b, tid).update(grounded={'ts': int(time.time()), 'seen': seen}) or '')
             note_event(self.room, 'guard', 'ground', name, tid, proof)
-            raise ValueError(say('chat.err.done.ground', id=t['id']))
+            raise ValueError(say('chat.err.done.ground', id=t['id'], lacks=ground_lacks(proof)))
         checks, cwd = [], t.get('cwd')
         if (t.get('verify') or t.get('merge_into')) and not cwd:
             if via_mcp:                       # the MCP server's folder is not the agent's worktree
@@ -3009,14 +3019,21 @@ def state_note(room, name, act):
 
 
 def cmd_task(room, a):
-    """task add TITLE | take ID | done ID | drop ID | note ID TEXT | fact TEXT: change the board, and say it in the chat"""
+    """task add TITLE | take ID | done ID | drop ID | note ID TEXT | fact TEXT: change the board, and say it in the chat.
+    The note about the notebook comes after the result and only when the change went through: before it, a "taken" and a "write your
+    state" in one answer read as a refusal (room host-137, I5)"""
+    result = task_change(room, a)
+    state_note(room, a.name, a.pairs[0])
+    return result
+
+
+def task_change(room, a):
     if not a.name:
         sys.exit(say('chat.err.cmd_task.as_name_required'))
     if not a.pairs:
         sys.exit(say('chat.err.cmd_task.task_add_title_deps'))
     act, rest, b = a.pairs[0], a.pairs[1:], Board(room)
     b.by = a.name
-    state_note(room, a.name, act)
     if getattr(a, 'expect_version', None) is not None and rest and act not in ('add', 'fact', 'decide', 'retire'):
         b.expect = (rest[0], a.expect_version)
     split = lambda v: [x.strip() for x in (v or '').split(',') if x.strip()]
@@ -3259,6 +3276,14 @@ def cmd_lock(room, a):
 STATE_PARTS = ('goal', 'constraints', 'done', 'doing', 'blocked', 'decisions', 'files', 'next', 'critical')   # idea 1 (Pi, Hermes)
 
 
+def end_read_run(room, name):
+    """a message, or a line in the notebook (what the note after 15 reads asks for: "write what you found"), ends the run of reads
+    that fit.py counts: a role whose work is reading other people's code was told to conclude again and again (I6)"""
+    aid = room.roster().get(name or '')
+    if aid:
+        (room.dir / f'reads_{aid}.txt').unlink(missing_ok=True)
+
+
 def cmd_notebook(room, a):
     """an agent's own notebook (ROOM/notes/NAME.md): what it must not forget when its context is compacted or it
     resumes. notebook --as NAME prints it; notebook "text" --as NAME adds a dated line."""
@@ -3267,6 +3292,8 @@ def cmd_notebook(room, a):
     path = room.dir / 'notes' / f'{a.name}.md'
     rules = path.with_suffix('.rules.md')           # --rule: kept word for word, never trimmed, printed first (a summary keeps half the rules after one compaction)
     text = ' '.join(a.pairs).strip()                 # the text to add comes as arguments: no stdin, so reading never waits
+    if text:
+        end_read_run(room, a.name)
     state = path.with_suffix('.state.md')           # --state: where it is now, in fixed parts; one state, the newest (a handover it writes for itself)
     if getattr(a, 'state', False) and not text:          # idea 1: the parts of a state, the same as a compaction summary keeps
         return print(say('chat.say.cmd_notebook.state_parts'))
@@ -3491,7 +3518,17 @@ def cmd_expand(room, a):
 
 INFO_CHECKS = ('gaps:', 'coverage:', 'cost:compactions:', 'cost:protocol:', 'changed:', 'idlefree:', 'procs:')   # a fact, not a fault: in the relay's digest and in recap, no wake
 # a proof that shows the check against the existing code: a file:line and what was looked at (7, rule T7 of the agent prompt)
-GROUNDED = re.compile(r'(?=.*\b[\w./-]+\.\w+:\d+)(?=.*\b(?:callers?|chiamant\w*|signatures?|firm[ae]|grep|rg|usages?|usi|existing code|codice (?:che )?esist\w*)\b)', re.I | re.S)
+GROUND_LINE = r'\b[\w./-]+\.\w+:\d+'           # a first proof is not held when it names a file:line ...
+GROUND_LOOK = r'\b(?:callers?|chiamant\w*|signatures?|firm[ae]|grep|rg|usages?|usi|existing code|codice (?:che )?esist\w*)\b'   # ... and says what was looked at
+GROUNDED = re.compile(rf'(?=.*{GROUND_LINE})(?=.*{GROUND_LOOK})', re.I | re.S)
+
+
+def ground_lacks(proof):
+    """what a held proof did not name, in words: the hold says it instead of listing every possible check (I7)"""
+    line, look = re.search(GROUND_LINE, proof or '', re.I), re.search(GROUND_LOOK, proof or '', re.I)
+    if not line and not look:
+        return say('chat.say.ground.lacks_both')
+    return say('chat.say.ground.lacks_line') if not line else say('chat.say.ground.lacks_look')
 PROOF_RUN = re.compile(r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b|\b(?:commit|tests?|pytest|suite)\b', re.IGNORECASE)
 ROTATE_STATE_MAX = 4000   # characters of the state a rotated prompt carries (states measured in a real room: 0.7k to 3.8k)
 CTX_ROTATE = 150_000      # tokens of one agent's context: each turn reads it all again; past this the lead rotates it
@@ -4926,6 +4963,13 @@ def cmd_remove(room, a):
         return config
     config = room.edit_config(change)
     print(say('chat.say.cmd_remove.room_left_participants_now', dir=room.dir, names=', '.join(names), v3=', '.join(config['participants']) or say('chat.word.none')))
+
+
+class ShortUsageParser(argparse.ArgumentParser):
+    """a wrong option says what is wrong and where its command's help is: argparse's own error printed the usage of all the
+    ~130 options of all the commands (I11)"""
+    def error(self, message):
+        self.exit(2, say('chat.err.main.bad_option', message=message, cmd=next((x for x in sys.argv[1:] if x in CLI_COMMANDS), 'COMMAND')))
 
 
 def help_for(parser, cmd):
@@ -6932,8 +6976,9 @@ def cmd_serve(room, a):
         unregister()
 
 
-# every command; features.py (chat.py help features) must name each one, a test fails when it does not
-COMMANDS = ['init', 'config', 'roster', 'post', 'read', 'wait', 'status', 'transcript',
+# every command of the command line; features.py (chat.py help features) must name each one, a test fails when it does not.
+# Not COMMANDS: that name is the quick commands (/accelera...) above, and a second COMMANDS here replaced them (smoke_13_d E2)
+CLI_COMMANDS = ['init', 'config', 'roster', 'post', 'read', 'wait', 'status', 'transcript',
             'serve', 'command', 'alerts', 'rooms', 'add', 'remove', 'task', 'board', 'check', 'notebook', 'mcp',
             'helpers', 'brief', 'prompt', 'research', 'guide', 'retire', 'look', 'go', 'expand', 'spawn', 'delivered', 'doctor',
             'recap', 'cost', 'heavy', 'rotate', 'vision', 'claims', 'lock', 'reopen', 'ack', 'deadline', 'group', 'append',
@@ -6963,8 +7008,8 @@ def _main():
     if argv[:1] in (['manifest'], ['recover']):          # no room needed: they look at the installation (manifest.py has its own options)
         import manifest
         sys.exit(manifest.main(argv))
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('command', choices=COMMANDS)
+    p = ShortUsageParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('command', choices=CLI_COMMANDS)
     p.add_argument('pairs', nargs='*', help='roster: NAME=<agent ID or path> pairs; config: key=value pairs')
     p.add_argument('--room', default=os.environ.get('CHATROOM_DIR'))
     p.add_argument('--as', dest='name')
@@ -6993,7 +7038,7 @@ def _main():
     p.add_argument('--budget', type=int, help='spawn consult/council: requests one question may send to the hosts, retries and corrections counted (5 by default)')
     p.add_argument('--effort', choices=('low', 'medium', 'high', 'xhigh', 'max'), help='spawn consult/council: the effort asked of the models (high by default)')
     p.add_argument('--cli', help='spawn consult/council: ask the same of the installed official CLIs, tools off: NAMES (copilot,pi,codebuddy,qoder; kiro and cursor only when named) or all')
-    p.add_argument('--n', type=int, help='spawn council: how many models must answer (10 by default)')
+    p.add_argument('-n', '--n', type=int, help='spawn council: how many models must answer (10 by default)')
     p.add_argument('--clear', nargs='?', const='', help='spawn blocks: take the limiter blocks off (of one host, or all)')
     p.add_argument('--common', action='store_true',
                    help='post/read/wait in the common room (the second coffee room, shared with friends when the user shares it)')
@@ -7162,6 +7207,8 @@ def _main():
     if a.command == 'doctor':                            # no room needed: it checks the installation
         import doctor
         sys.exit(doctor.main(a.room, source=a.compare))
+    if a.command == 'spawn' and not a.room and a.pairs[:1] in (['caps'], ['blocks'], ['consult'], ['council']):
+        return cmd_spawn(None, a)                        # I11: the host caps, the blocks and a question to the models never touch a room
     if a.command == 'heavy' and not a.room:              # the machine is one for every room: its queue needs no room
         return cmd_heavy(None, a)
     if a.command == 'mcp' and not a.room:                # one server for every room: each call names its room

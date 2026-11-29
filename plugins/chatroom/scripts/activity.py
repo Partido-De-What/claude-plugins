@@ -745,7 +745,8 @@ def register_room(room, port, host, mod_at=None):
             sessions = list(json.loads((room.dir / 'sessions.json').read_text(encoding='utf-8')))
         except (OSError, ValueError, TypeError):
             sessions = []
-        rooms[key] = {'url': f'http://{host}:{port}', 'ts': time.time(), 'ids': list(Activity(room).ids().values()), 'rtk': rtk_path(),
+        rooms[key] = {'url': f'http://{host}:{port}', 'ts': time.time(), 'ids': list(Activity(room).ids().values()),
+                      'rtk': None if c.get('rtk') == 'off' else rtk_path(),   # config rtk=off: the mod leaves the Bash commands as they are (auto mode refuses a call a hook changed)
                       'sessions': sessions,
                       'participants': c.get('participants', []), 'user': c.get('user_name', 'USER'),
                       'title': c.get('title') or c.get('topic', ''), 'since': rooms.get(key, {}).get('since', started),

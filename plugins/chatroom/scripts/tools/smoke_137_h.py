@@ -198,7 +198,7 @@ import features  # noqa: E402
 CHAT = Path(chat.__file__).resolve()
 PLUGIN = CHAT.parent.parent
 # every command of chat.py: those argparse knows, and those main() takes before it (manifest, recover, merge, alerts with several rooms)
-tokens = set(chat.COMMANDS) | {w for line in inspect.getsource(chat._main).splitlines() if 'argv[:1]' in line for w in re.findall(r"\['([a-z-]+)'\]", line)}
+tokens = set(chat.CLI_COMMANDS) | {w for line in inspect.getsource(chat._main).splitlines() if 'argv[:1]' in line for w in re.findall(r"\['([a-z-]+)'\]", line)}
 tokens |= {'spawn ' + w for line in inspect.getsource(chat.cmd_spawn).splitlines() if 'a.pairs[:1]' in line for w in re.findall(r"\['([a-z]+)'\]", line)}
 ok('H7 every command and every word after spawn is in a line of the index', not tokens - features.covered(), sorted(tokens - features.covered()))
 ok('H7 the check works: a command added to chat.py and not to the index would be named', 'zz-new' in (tokens | {'zz-new'}) - features.covered())

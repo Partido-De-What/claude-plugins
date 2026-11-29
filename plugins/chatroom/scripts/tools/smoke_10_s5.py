@@ -43,7 +43,7 @@ state.write_text('10:00 goal\n')
 ok('S5 a fresh state: nothing said', 'notebook state' not in call('A', action='handoff', id='T1', to='B', note='x'), 'fresh')
 old = time.time() - 45 * 60
 os.utime(state, (old, old))
-o = call('A', action='accept', id='T1') + call('A', action='take', id='T1')
+o = call('A', action='add', text='t3') + call('A', action='take', id='T2')       # the note comes with a change that went through, not with a refusal (I5)
 ok('S5 a state 45 minutes old: the age is said', '45 minutes old' in o, o)
 ok('S5 a note or an add is not a decision: nothing said', 'notebook state' not in call('A', action='note', id='T1', text='n') + call('A', action='add', text='t2'))
 ok('S5 the lead is never asked', 'notebook state' not in call('LEAD', action='decide', text='rule one'))

@@ -131,7 +131,8 @@ your Windows user (DPAPI) outside the room and never appear in the chat, the log
   output over ~8k tokens comes back as its head, its error lines and its tail, the whole of it in a file; a picture is
   read at 1000 px at most (Pillow). [Headroom](https://github.com/headroomlabs-ai/headroom) can compress long room texts
   (`config compress=1`; off by default: on chat prose it saved nothing) and [RTK](https://github.com/rtk-ai/rtk) filters
-  shell output for the room's agents, never inside a pipe.
+  shell output for the room's agents, never inside a pipe (`config rtk=off` leaves their commands as they are: in auto mode a
+  command that a hook changed is refused once).
 - **One question to many models.** `chat.py spawn consult PROMPT.md OUT_DIR` asks every free model at once, with no budget of
   its own: the most output the host takes, no deadline unless you give one, an hour of patience for a model that thinks.
   `--web` lets them search the web and arXiv and read pages, `--attach` adds files, `--per-host 5 --stealth --new-since DATE`
