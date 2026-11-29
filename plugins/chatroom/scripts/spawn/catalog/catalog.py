@@ -30,7 +30,7 @@ from research import _params_b                            # noqa: E402  la tagli
 
 MAX_AGE = 12 * 3600
 FAST_TIMEOUT = 30
-NOT_CHAT = re.compile(r'embed|rerank|guard|safety|parse|lyria|reward|detector|nvclip|moderation|whisper|transcri|tts', re.I)   # #506 p.4
+NOT_CHAT = re.compile(r'embed|rerank|guard|safety|parse|lyria|reward|detector|nvclip|moderation|whisper|transcri|tts|diffusion|solaria|bge-', re.I)   # #506 p.4
 ROUTE_KEYS = ('ctx', 'max_out', 'tools', 'reasoning', 'free', 'free_basis', 'price_in', 'price_out', 'modalities')
 
 

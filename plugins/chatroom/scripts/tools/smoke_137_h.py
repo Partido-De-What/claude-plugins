@@ -112,6 +112,27 @@ ok('H2 Token Harbor: the two free routes by id', free_of('tokenharbor', [{'id': 
 ok('H2 OpenTyphoon: the typhoon models', free_of('opentyphoon', [{'id': 'typhoon-v2.5-30b-a3b-instruct'}, {'id': 'typhoon-v2.1-12b-instruct'}, {'id': 'other'}]) == [True, True, False])
 ok('H2 Routeway: the models priced 0', free_of('routeway', [priced('minimax-m3.1-flash', 0, 0), priced('kimi-k2.7-code', 1, 3)]) == [True, False])
 ok('H2 cheapllm.shop and FreeInference: the whole list', free_of('cheapllm', [{'id': 'deepseek-v4.1-flash-1017'}]) == [True] and free_of('freeinference', [{'id': 'glm-5.3'}]) == [True])
+ok('H2 Routeway: the ids ending in :free count too', free_of('routeway', [{'id': 'minimax-m3.1:free'}, {'id': 'other'}]) == [True, False])
+
+# ---------------------------------------------------------------- H3: the setup card says what each host does with the prompts, before the key
+from spawn import cards_spawn  # noqa: E402
+st = keys.status()
+card = cards_spawn.prepare(st, {'headroom': True, 'rtk': True}, set(), full=True)
+rows_ = {r['key']: r for blk in card['blocks'] if blk['t'] == 'rows' for r in blk['rows'] if r['key'] in providers.FREE}
+txt = json.dumps(card, ensure_ascii=False)
+ok('H3 OVHcloud: ready with no key field, a note that none is needed', rows_['ovhcloud']['state'] == 'ok' and 'fields' not in rows_['ovhcloud'] and rows_['ovhcloud']['actions'] == []
+   and 'no key needed' in rows_['ovhcloud']['value'], rows_.get('ovhcloud'))
+ok('H3 the hosts whose pages leave something open say it in the card', all('not confirmed' in rows_[p]['value'] for p in NEW if providers.get(p).get('unconfirmed')), {p: rows_[p]['value'] for p in NEW})
+ok('H3 at least the key hosts without a confirmed point list them (Inferbase path, Routeway, OpenTyphoon)', all(providers.get(p).get('unconfirmed') for p in ('inferbase', 'routeway', 'opentyphoon')))
+ok('H3 a host with a privacy value shows it in the card', all('Privacy:' in rows_[p]['value'] for p in rows_ if providers.get(p).get('privacy') in ('logs', 'trains', 'staff')), {p: rows_[p]['value'] for p in rows_})
+ok('H3 the privacy values are only the four known ones', {providers.get(p).get('privacy', '') for p in providers.FREE} <= {'', 'logs', 'trains', 'staff', 'none'})
+ok('H3 a host that is not free any more has no row and is not counted as missing', not any(p in rows_ for p in NOT_FREE) and card['note'])
+keys.save('cerebras', 'k-cerebras-123456')
+st2 = keys.status()
+card2 = cards_spawn.prepare(st2, {'headroom': True, 'rtk': True}, set(), full=True)
+ok('H3 a key saved before the host stopped being free: a text says it, and no row asks for a key', 'Not free any more' in json.dumps(card2) and 'cerebras' not in {r['key'] for blk in card2['blocks'] if blk['t'] == 'rows' for r in blk['rows']}
+   and keys.load('cerebras') is None and keys.status()['cerebras']['keys'], json.dumps(card2)[:400])
+
 ok('H2 the host with one request at a time says so in its limits', providers.get('cheapllm')['limits'][1] == 1 and providers.get('routeway')['limits'][1] == 1)
 ok('H2 the daily caps are written', providers.get('requesty')['daily'] == 200 and providers.get('routeway')['daily'] == 200 and providers.get('inferbase')['daily'] == 100)
 ok('H2 the profile table has every host of the catalog', set(oc.PROFILES) == set(providers.FREE), set(oc.PROFILES) ^ set(providers.FREE))

@@ -12,9 +12,11 @@ a good key from a bad one. Subscription providers (ChatGPT, Copilot, Kimi Code, 
 Fields added in 1.3.7: not_free = the reason a host is not counted as free any more (a payment method is needed, the free
 models need another tool): its keys stay in the setup card with the reason, but keys.load() gives nothing for it, so no
 free route uses it; nokey = the host answers without any key (keys.load() gives an empty key); limits = (requests a
-minute, in flight, 'key' or 'model') for the limiter, daily / tpd = the published daily caps (requests, tokens); profile =
-the host's request profile (see openai_compat.PROFILES); privacy = what the host does with the prompts ('trains', 'logs',
-'staff' or 'none'), shown in the setup card; terms = the page that says it."""
+minute, in flight, 'key' or 'model') for the limiter, daily / monthly / tpd = the published caps (requests, tokens);
+free_ids = a regex of the model ids that are free (also where the list has prices), free_max_out = free up to this price
+per 1M output tokens; privacy = what the host does with the prompts ('trains', 'logs', 'staff' or 'none'; '' = its pages do
+not say), shown in the setup card; terms = the page that says it; unconfirmed = what its pages do not say (shown in the setup card). A new host also needs its line in
+openai_compat.PROFILES (a test checks it)."""
 
 FREE = {
     'open_router': {'name': 'OpenRouter', 'base': 'https://openrouter.ai/api/v1', 'signup': 'https://openrouter.ai/keys',
@@ -87,8 +89,10 @@ FREE = {
     'poolside': {'name': 'Poolside', 'base': 'https://inference.poolside.ai/v1', 'signup': 'https://platform.poolside.ai/',
                  'env': 'POOLSIDE_API_KEY', 'offer': 'free offer not confirmed',
                  'not_free': 'its official pages do not say it is free (the Laguna models are free through OpenRouter)'},
-    # ---- 1.3.7: hosts read on their official pages on 29/11/2026. None needs a card, a payment, a phone or a document at sign-up
-    # (not read from a page = said in 'terms'); no request was sent to any of them (no key). limits = what the pages publish.
+    # ---- 1.3.7: hosts read on their official pages on 29/11/2026. No page says a card, a payment, a phone or a document is needed
+    # at sign-up; what a page does NOT say is written in 'unconfirmed' (shown in the setup card). limits = what the pages publish.
+    # OVHcloud: one model list and one chat ("Reply with OK", gpt-oss-120b, answered "OK") were sent with no key on 29/11/2026;
+    # the others have no key saved here, so nothing was sent: the key is made by the user and the card says what is unconfirmed.
     'ovhcloud': {'all_free': True, 'name': 'OVHcloud AI Endpoints', 'base': 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
                  'signup': 'https://www.ovhcloud.com/en/public-cloud/ai-endpoints/', 'env': 'OVH_AI_ENDPOINTS_ACCESS_TOKEN',
                  'offer': 'no key: 2 requests a minute per IP and model', 'nokey': True, 'limits': (2, 1, 'model'),
@@ -99,27 +103,35 @@ FREE = {
                              r'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning|nvidia/nemotron-3\.5-lightning-30b-a3b|nvidia/muse-glimmer-30b|'
                              r'poolside/laguna-xs\.2|poolside/laguna-m\.1|google/gemma-4-31b-it|mistral/leanstral-1-5|novita/ling-3\.1-flash|'
                              r'novita/inclusionai/ling-3\.0-tiny)$',
-                 'limits': (20, 1, 'key'), 'daily': 200, 'privacy': 'logs', 'terms': 'https://docs.requesty.ai/features/free-models'},
+                 'limits': (20, 1, 'key'), 'daily': 200, 'privacy': 'logs', 'terms': 'https://docs.requesty.ai/features/free-models',
+                 'unconfirmed': 'its pages say free models need no card, but not whether the sign-up does; no policy for the free models'},
     'inferbase': {'name': 'Inferbase', 'base': 'https://api.inferbase.ai/v1', 'signup': 'https://inferbase.ai/',
                   'env': 'INFERBASE_API_KEY', 'offer': 'managed models up to $2 per 1M output, 100 a day',
                   'free_max_out': 2.0, 'limits': (10, 1, 'key'), 'daily': 100, 'monthly': 5000, 'privacy': 'logs',
-                  'terms': 'https://inferbase.ai/terms'},    # /v1 is from the research note: the pages give only the host api.inferbase.ai
+                  'terms': 'https://inferbase.ai/terms',
+                  'unconfirmed': 'its pages give only the host api.inferbase.ai: the /v1 path is a guess; the free models are not listed '
+                                 '(read as: managed models up to $2 per 1M output tokens)'},
     'routeway': {'name': 'Routeway', 'base': 'https://api.routeway.ai/v1', 'signup': 'https://routeway.ai/',
-                 'env': 'ROUTEWAY_API_KEY', 'offer': '"(Free)" models, 200 requests a day, one at a time',
-                 'limits': (10, 1, 'key'), 'daily': 200, 'privacy': 'none', 'terms': 'https://routeway.ai/pricing'},   # per minute not published; its card rule is not on its pages
+                 'env': 'ROUTEWAY_API_KEY', 'offer': ':free models, 20 requests a minute, 200 a day',
+                 'limits': (20, 1, 'key'), 'daily': 200, 'privacy': '', 'terms': 'https://docs.routeway.ai/getting-started/faq',
+                 'unconfirmed': 'its pages do not say whether the free plan needs a card, nor what it does with the prompts'},   # :free on the id = the provider's flag
     'tokenharbor': {'name': 'Token Harbor', 'base': 'https://tokenharbor.ai/v1', 'signup': 'https://tokenharbor.ai/',
                     'env': 'TOKENHARBOR_API_KEY', 'offer': 'DeepSeek V4.1 Flash and MiMo V2.6 Flash, enabled in the dashboard',
                     'free_ids': r'(deepseek-v4\.1-flash|mimo-v2\.6-flash)', 'limits': (60, 2, 'key'), 'privacy': 'staff',
-                    'terms': 'https://tokenharbor.ai/pricing'},
+                    'terms': 'https://tokenharbor.ai/pricing',
+                    'unconfirmed': 'the size of the free allowance is not published; its pages say nothing on a phone or document at sign-up'},
     'opentyphoon': {'name': 'OpenTyphoon', 'base': 'https://api.opentyphoon.ai/v1', 'signup': 'https://playground.opentyphoon.ai/api-key',
                     'env': 'TYPHOON_API_KEY', 'offer': 'free key, 200 requests a minute', 'free_ids': r'^typhoon-v2',
-                    'limits': (200, 2, 'key'), 'privacy': '', 'terms': 'https://docs.opentyphoon.ai/en/'},      # its pages say nothing on data or terms
+                    'limits': (200, 2, 'key'), 'privacy': '', 'terms': 'https://docs.opentyphoon.ai/en/',
+                    'unconfirmed': 'its pages say nothing on data, terms or what the sign-up asks'},
     'cheapllm': {'name': 'cheapllm.shop', 'base': 'https://cheapllm.shop/v1', 'signup': 'https://cheapllm.shop/',
                  'env': 'CHEAPLLM_API_KEY', 'offer': 'deepseek-v4.1-flash, one request at a time', 'all_free': True,
-                 'limits': (30, 1, 'key'), 'privacy': 'none', 'terms': 'https://cheapllm.shop/terms'},    # free requests are for your own use: no proxy, no shared keys
+                 'limits': (30, 1, 'key'), 'privacy': 'none', 'terms': 'https://cheapllm.shop/terms',     # free requests: your own use, no proxy, no shared keys
+                 'unconfirmed': 'the address is read from its /v1/chat/completions line; it is a beta with one model'},
     'freeinference': {'name': 'FreeInference (Harvard)', 'base': 'https://freeinference.org/v1', 'signup': 'https://freeinference.org/',
                       'env': 'FREEINFERENCE_API_KEY', 'offer': 'quota not published, email only', 'all_free': True,
-                      'limits': (20, 1, 'key'), 'privacy': 'trains', 'terms': 'https://freeinference.org/terms'},   # logs every prompt, may publish them anonymized
+                      'limits': (20, 1, 'key'), 'privacy': 'trains', 'terms': 'https://freeinference.org/terms',   # logs every prompt, may publish them anonymized
+                      'unconfirmed': 'the quota is not published ("without guarantee")'},
     'novita': {'name': 'Novita', 'base': 'https://api.novita.ai/openai/v1', 'signup': 'https://novita.ai/settings/key-management',
                'env': 'NOVITA_API_KEY', 'offer': '1 free model',
                'verify': ('https://api.novita.ai/openapi/v1/billing/balance/detail', 'availableBalance', ())},

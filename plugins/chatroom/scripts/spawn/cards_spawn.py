@@ -65,17 +65,29 @@ def prepare(keys_status, tools, skipped, full=False):
     """the setup card: every free provider (link, offer, key field, verify, skip), then Headroom and RTK; spawn starts
     only when every provider has a verified (or at least saved) key or was skipped, and Headroom and RTK are there.
     Short on a phone: the ready and the skipped ones in one line each, at most SHOWN to do unless full"""
-    rows, missing = [], 0
+    rows, missing, off = [], 0, []
+    priv = {'logs': say('spawn.prep.privLogs'), 'trains': say('spawn.prep.privTrains'), 'staff': say('spawn.prep.privStaff')}
     for pid, p in keys_status.items():
+        if p.get('not_free'):                    # H5: never asked for a key; a key saved before stays listed, with the reason
+            if p.get('keys'):
+                off.append(f"{p.get('name', pid)} ({p['not_free']})")
+            continue
         states = [k.get('state') for k in p.get('keys', [])]
         saved = any(k.get('why') == 'no_probe' for k in p.get('keys', []))   # a provider with no key check: saved = configured
         state = ('ok' if 'verified' in states or (saved and 'rejected' not in states)
                  else 'warn' if states and 'rejected' not in states else 'bad' if states else 'wait')
+        if p.get('nokey') and not states:        # H1: a host that answers with no key is ready as it is
+            state = 'ok'
         if pid in skipped and state != 'ok':
             state, value = 'warn', say('spawn.prep.skipped')
         else:
-            value = p.get('offer', '') + (' · ' + say('spawn.prep.keys', n=len(states)) if states else '')
+            value = p.get('offer', '') + (' · ' + say('spawn.prep.keys', n=len(states)) if states else
+                                          ' · ' + say('spawn.prep.nokey') if p.get('nokey') else '')
             missing += state in ('bad', 'wait')
+        if p.get('privacy') in priv:             # H3: what the host does with the prompts, said before the key is pasted
+            value += ' · ' + say('spawn.prep.priv', text=priv[p['privacy']])
+        if p.get('unconfirmed'):                 # what its pages do not say
+            value += ' · ' + say('spawn.prep.unconfirmed', why=p['unconfirmed'])
         row = {'key': pid, 'label': p.get('name', pid), 'value': value, 'state': state, 'link': p.get('signup', ''),
                'link_label': say('spawn.prep.signup')}
         if state != 'ok':
@@ -85,7 +97,7 @@ def prepare(keys_status, tools, skipped, full=False):
                              [{'id': 'save', 'label': say('spawn.prep.save')}] + \
                              ([] if pid in skipped else [{'id': 'skip', 'label': say('spawn.prep.skip'), 'confirm': say('spawn.prep.skipConfirm', name=p.get('name', pid))}])
         else:
-            row['actions'] = [{'id': 'check', 'label': say('spawn.prep.check')}]
+            row['actions'] = [] if p.get('nokey') and not states else [{'id': 'check', 'label': say('spawn.prep.check')}]
         rows.append(row)
     trows = [{'key': t, 'label': name, 'state': 'ok' if tools.get(t) else 'bad',
               'value': say('spawn.prep.toolOk') if tools.get(t) else say(f'spawn.prep.{t}Missing')}
@@ -98,6 +110,8 @@ def prepare(keys_status, tools, skipped, full=False):
     todo = rows if full else [r for r in rows if r['state'] != 'ok' and r['key'] not in skipped]
     more = len(todo) - SHOWN if not full and len(todo) > SHOWN else 0
     blocks = [{'t': 'text', 'text': say('spawn.prep.intro')}]
+    if off:
+        blocks.append({'t': 'text', 'text': say('spawn.prep.notFree', names='; '.join(off))})
     if not full:
         blocks += [{'t': 'text', 'text': say(k, names=', '.join(v))} for k, v in (('spawn.prep.done', done), ('spawn.prep.away', away)) if v]
     blocks += [{'t': 'rows', 'rows': todo[:SHOWN] if more else todo}, {'t': 'rows', 'rows': trows},
