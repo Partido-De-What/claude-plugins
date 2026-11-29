@@ -98,8 +98,10 @@ def _free(r, has_key):
 
 
 def _routes(m, has_key):
+    from spawn.catalog import catalog
+    proof = getattr(catalog, 'proof_rank', None)                        # H6: 0 answered a real try, 1 never tried, 2 failed; absent: no order
     rs = [r for r in m.get('routes') or [] if _free(r, has_key)]
-    return sorted(rs, key=lambda r: r['adapter'] == 'huggingface')      # huggingface last: its quota ends at the ping
+    return sorted(rs, key=lambda r: (r['adapter'] == 'huggingface', proof(m, r) if proof else 0))      # huggingface last: its quota ends at the ping
 
 
 def pick(top=60, ids=None, openrouter=False, catalog_models=None, has_key=None, live=None, per_host=None, stealth=False,

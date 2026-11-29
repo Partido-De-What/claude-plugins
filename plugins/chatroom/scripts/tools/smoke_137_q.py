@@ -553,6 +553,27 @@ if section('q3'):
         rs, _ = sc.ranked(two[0], lambda h: True, mem['routes'])
         ok('Q3 a route that answered before stays first, whatever the round gave', rs[0][1]['adapter'] == 'cerebras' and rs[0][0] == 0, rs)
     attempt('Q3 the hosts alternate', q3)
+    def q3_proof():
+        # H6 of HOST: a route that answered a real try is asked before one never tried or one that failed (catalog.proof_rank, when the catalog has it)
+        had = hasattr(ccat, 'proof_rank')
+        old = getattr(ccat, 'proof_rank', None)
+        ccat.proof_rank = lambda m, r: {'groq': 2, 'cerebras': 1, 'mistral': 0}[r['adapter']]
+        try:
+            m = mk_model('P', ['groq', 'cerebras', 'mistral'], aa=60)
+            rs, _ = sc.ranked(m, lambda h: True, {})
+            ok('Q3 consult: of routes of one class the one with the better proof is first, the failed one last', [r['adapter'] for _, r in rs] == ['mistral', 'cerebras', 'groq'], [r['adapter'] for _, r in rs])
+            rs, _ = sc.ranked(m, lambda h: True, {}, pref='groq')
+            ok('Q3 the host the round gave the model stays first (the hosts take turns), the proof orders the rest', [r['adapter'] for _, r in rs] == ['groq', 'mistral', 'cerebras'], [r['adapter'] for _, r in rs])
+            rs, _ = sc.ranked(m, lambda h: True, {'mistral|mistral/P': {'ok': False, 'kind': 'short', 'at': time.time()}})
+            ok('Q3 and what this consult saw of a route comes before the proof of the catalog', [r['adapter'] for _, r in rs][-1] == 'mistral', [r['adapter'] for _, r in rs])
+        finally:
+            if had:
+                ccat.proof_rank = old
+            else:
+                del ccat.proof_rank
+        rs, _ = sc.ranked(mk_model('P', ['groq', 'cerebras']), lambda h: True, {})
+        ok('Q3 without a proof in the catalog the routes keep their order', [r['adapter'] for _, r in rs] == ['groq', 'cerebras'], [r['adapter'] for _, r in rs])
+    attempt('Q3 the proof of a route', q3_proof)
 
 # ------------------------------------------------------------------------------------------------ Q4: one cap of requests per question
 if section('q4'):
