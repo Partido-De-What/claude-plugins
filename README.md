@@ -48,7 +48,7 @@ No agent can talk its way past that. The check is the same for every agent and f
 | ⏱️ **28 hours** | One research room ran for 28 hours on a real kernel. I wrote down every place where the harness cost me time, and that list became 1.0. |
 | 🔁 **Built by itself** | Each version comes out of rooms that ran on the version before: several rounds of the plugin finding and fixing its own defects, each fix merged with its own test. |
 | ⚡ **2.1x** | One overnight research room made a text-to-speech kernel on a Meta Quest 3S 2.1 times faster than the stock one, with every attempt measured the same way and logged. |
-| 📚 **37 papers** | Every row in the [papers section](#-the-papers-behind-it) is something that changed in the code, not a reading list. |
+| 📚 **38 papers** | Every row in the [papers section](#-the-papers-behind-it) is something that changed in the code, not a reading list. |
 
 ## 🧩 Three engines, one plugin
 
@@ -124,7 +124,7 @@ Why the gate matters: in [SkillsBench](https://arxiv.org/abs/2602.12670), curate
 
 ## 🆕 Release notes
 
-[1.3](plugins/chatroom/history/RELEASE-NOTES-1.3.md): ideas from DeepSeek, Qwen, Pi and Hermes: wakes only when something happened, final reports the closing can read, a second look by a Sonnet at the end, lessons with a budget, a check for updates before a room starts. [1.2](plugins/chatroom/history/RELEASE-NOTES-1.2.md): fewer false alarms, agents that wait and say it once, lighter on tokens. [1.1](plugins/chatroom/history/RELEASE-NOTES-1.1.md): the closing, the harness that collects, the model council, a consult without caps, Codex hooks. [1.0](plugins/chatroom/history/RELEASE-NOTES-1.0.md): the 72 items of a 28-hour research room.
+[1.4](plugins/chatroom/history/RELEASE-NOTES-1.4.md): NVIDIA's paper on models that manage their own context: lean agents by default, rules back after a compaction, room chapters, the context API on spawn roles behind a gate per model. [1.3](plugins/chatroom/history/RELEASE-NOTES-1.3.md): ideas from DeepSeek, Qwen, Pi and Hermes: wakes only when something happened, final reports the closing can read, a second look by a Sonnet at the end, lessons with a budget, a check for updates before a room starts. [1.2](plugins/chatroom/history/RELEASE-NOTES-1.2.md): fewer false alarms, agents that wait and say it once, lighter on tokens. [1.1](plugins/chatroom/history/RELEASE-NOTES-1.1.md): the closing, the harness that collects, the model council, a consult without caps, Codex hooks. [1.0](plugins/chatroom/history/RELEASE-NOTES-1.0.md): the 72 items of a 28-hour research room.
 
 ## 📦 Install
 
@@ -172,7 +172,7 @@ Each row is something a paper changed in the code. All are arXiv preprints. Open
 </details>
 
 <details>
-<summary><b>💬 Chatroom</b> · 8 papers on how agent teams coordinate and what it costs</summary>
+<summary><b>💬 Chatroom</b> · 9 papers on how agent teams coordinate and what it costs</summary>
 
 | Paper | What it changed |
 |---|---|
@@ -184,6 +184,7 @@ Each row is something a paper changed in the code. All are arXiv preprints. Open
 | Liu, [What Does Context Compression Cost an Agent? Interaction Costs Unrevealed by Task-Completion Metrics](https://arxiv.org/abs/2608.16370) | The notebook keeps rules and diary apart; only the diary may be summarised |
 | Liu et al., [SoL-Pi: Recursively Scaling Auto-Research Loops for Efficient Agent Harness](https://arxiv.org/abs/2609.20519) | Only huge tool outputs get trimmed, keeping the failures and the tail |
 | Mendoza et al., [Persistent LLM Orchestration of Heterogeneous Robot Teams via Partial Delegation to Multi-Agent Protocols](https://arxiv.org/abs/2610.15224) | `recap` rebuilds the lead's picture from the room's files, and the lead wakes on events |
+| Devoto et al., [Letting Models Manage Their Own Context: Where We Stand](https://arxiv.org/abs/2611.34147) | Spawn roles get the context API behind a gate per model; Claude agents keep the harness compaction, start lean and get their rules back after it |
 
 </details>
 
