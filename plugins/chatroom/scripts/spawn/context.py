@@ -155,6 +155,7 @@ def collapse(room, h, args, usage):
 
 # ------------------------------------------------------------------ the gate and the counts per model (A5, I7)
 _LOCK = threading.Lock()
+SAMPLES = ('factor', 'first_use')     # kept as their last 50 values (medians in the report); every other count adds up
 
 
 def stats_path():
@@ -170,16 +171,16 @@ def stats():
 
 
 def count(model, **inc):
-    """add to the counts of one model: numbers add up, lists (factor, first_use) keep their last 50 values"""
+    """add to the counts of one model: the SAMPLES keep their last 50 values, every other count adds up"""
     import chat
     with _LOCK:
         all_ = stats()
         s = all_.setdefault(model, {})
         for k, v in inc.items():
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                s[k] = s.get(k, 0) + v
-            else:
+            if k in SAMPLES:
                 s[k] = (s.get(k) or [])[-49:] + [v]
+            else:
+                s[k] = s.get(k, 0) + v
         s['ts'] = int(time.time())
         p = stats_path()
         p.parent.mkdir(parents=True, exist_ok=True)

@@ -3305,7 +3305,8 @@ def cmd_notebook(room, a):
             print(say('chat.say.cmd_notebook.state_parts'))
         return print(say('chat.say.cmd_notebook.noted_in', path=state))
     if getattr(a, 'fresh', False):                   # exp-context B2: the agent asks for a fresh context at a boundary of its work
-        if not state_fresh(room, a.name):
+        st = room.dir / 'notes' / f'{a.name}.state.md'
+        if not (state_fresh(room, a.name) or (st.exists() and time.time() - st.stat().st_mtime < 1800)):
             sys.exit(say('chat.err.cmd_notebook.fresh_needs_state'))
         (room.dir / 'notes' / f'{a.name}.fresh.txt').write_text(str(time.time()), encoding='utf-8')
         return print(say('chat.say.cmd_notebook.fresh_noted'))
