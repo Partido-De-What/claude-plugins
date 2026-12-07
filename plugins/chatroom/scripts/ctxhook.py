@@ -86,6 +86,11 @@ def on_start(ev):
     rules = lines(read(room / 'notes' / f'{name}.rules.md'))
     lost = lines(read(room / 'notes' / f'{name}.lost.md'))
     conv = lines(read(room / 'CONVENZIONI.md'))
+    try:                                               # I2: the room so far, as its frozen chapters (stable until a new one)
+        told = [f"{c['id']} #{c['from']}-#{c['to']}: {c['summary']}" + ''.join(f" [{f['by']}: {f['text']}]" for f in c.get('fixes', []))
+                for c in json.loads(read(room / 'chapters.json') or '[]') if c.get('state') == 'frozen']
+    except (ValueError, KeyError, TypeError):
+        told = []
     parts = [f'[chatroom: you are {name} in the room {room}.']
     if rules:
         parts.append('Your rules, word for word: ' + ' | '.join(rules))
@@ -93,6 +98,8 @@ def on_start(ev):
         parts.append(f'Your last compaction summary had lost {len(lost)} of them: ' + ' | '.join(lost))
     if conv:
         parts.append("The room's decided conventions: " + ' | '.join(conv))
+    if told:
+        parts.append('The room so far, in chapters: ' + ' | '.join(told[-6:]))
     text = ' '.join(parts)[:CAP]
     text += (f' After a compaction: load the chat tools with ToolSearch ({TOOLS}), read your notebook (notebook --as {name}) '
              'and go on with your task: a compaction never ends it.]')

@@ -3060,5 +3060,15 @@
  "chat.check.rotate_dead": "{k} has waited {minutes} min with {ctx}k tokens of context: its prompt cache is gone, so its next turn writes all of it again, while a fresh agent starts near 21k. Rotate it before it resumes: {cmd} (it writes its notebook), then the same command with --now",
  "chat.check.fresh_asked": "{k} asks for a fresh context (its state is from {at}): {cmd} --now writes its fresh prompt; spawn it as that command says",
  "chat.say.cmd_notebook.fresh_noted": "noted: the lead is told you asked for a fresh context; go on with your work until it rotates you",
- "chat.err.cmd_notebook.fresh_needs_state": "write your state first (notebook --state \"goal: ... | done: ... | next: ...\"), then ask again: a fresh agent starts from it"
+ "chat.err.cmd_notebook.fresh_needs_state": "write your state first (notebook --state \"goal: ... | done: ... | next: ...\"), then ask again: a fresh agent starts from it",
+ "chat.err.chapter.usage": "chapter make FROM TO \"summary\" | chapter make FROM TO --auto | chapter fix ID \"what is missing\" | chapter ok ID | chapter freeze ID | chapter show ID | chapter list",
+ "chat.err.chapter.none": "no chapter {id} in this room (chapter list)",
+ "chat.err.chapter.empty": "no message between #{a} and #{b}",
+ "chat.err.chapter.overlap": "#{a}-#{b} overlaps a chapter already made (chapter list)",
+ "chat.err.chapter.no_model": "no free model with a large window and a key for --auto: write the summary yourself",
+ "chat.err.chapter.freeze_who": "only the lead, the user or the chapter's writer freezes it; the authors answer with fix or ok",
+ "chat.say.chapter.proposed": "📖 Chapter {id} (#{a}-#{b}), the room's summary of that stretch: {summary}\n{tags}: if something of yours is missing, chapter fix {id} \"what\"; if it is right, chapter ok {id}. Once all of you answered it is frozen, and recap, rotate and whoever comes back from a compaction read it instead of those messages.",
+ "chat.say.chapter.made": "chapter {id} proposed in #{n}; its authors were tagged",
+ "chat.say.chapter.state": "chapter {id}: {state}",
+ "chat.say.chapter.so_far": "The room so far, in chapters (the messages stay whole: read --range, expand #N):"
 }

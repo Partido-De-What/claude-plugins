@@ -3060,5 +3060,15 @@
  "chat.check.rotate_dead": "{k} aspetta da {minutes} min con {ctx}k token di contesto: la sua cache dei prompt è scaduta, quindi il prossimo turno lo riscrive tutto, mentre un agente nuovo parte da circa 21k. Ruotalo prima che riprenda: {cmd} (scrive il quaderno), poi lo stesso comando con --now",
  "chat.check.fresh_asked": "{k} chiede un contesto nuovo (il suo stato è delle {at}): {cmd} --now scrive il suo prompt nuovo; lancialo come dice quel comando",
  "chat.say.cmd_notebook.fresh_noted": "annotato: il lead sa che hai chiesto un contesto nuovo; prosegui il lavoro finché non ti ruota",
- "chat.err.cmd_notebook.fresh_needs_state": "scrivi prima il tuo stato (notebook --state \"goal: ... | done: ... | next: ...\"), poi chiedi di nuovo: un agente nuovo parte da lì"
+ "chat.err.cmd_notebook.fresh_needs_state": "scrivi prima il tuo stato (notebook --state \"goal: ... | done: ... | next: ...\"), poi chiedi di nuovo: un agente nuovo parte da lì",
+ "chat.err.chapter.usage": "chapter make DA A \"riassunto\" | chapter make DA A --auto | chapter fix ID \"cosa manca\" | chapter ok ID | chapter freeze ID | chapter show ID | chapter list",
+ "chat.err.chapter.none": "nessun capitolo {id} in questa stanza (chapter list)",
+ "chat.err.chapter.empty": "nessun messaggio fra #{a} e #{b}",
+ "chat.err.chapter.overlap": "#{a}-#{b} si sovrappone a un capitolo già fatto (chapter list)",
+ "chat.err.chapter.no_model": "nessun modello gratis con finestra grande e chiave per --auto: scrivi tu il riassunto",
+ "chat.err.chapter.freeze_who": "solo il lead, l'utente o chi l'ha scritto congela un capitolo; gli autori rispondono con fix o ok",
+ "chat.say.chapter.proposed": "📖 Capitolo {id} (#{a}-#{b}), il riassunto della stanza di quel tratto: {summary}\n{tags}: se manca qualcosa di vostro, chapter fix {id} \"cosa\"; se è giusto, chapter ok {id}. Quando avete risposto tutti viene congelato, e recap, rotate e chi rientra da una compattazione leggono lui invece di quei messaggi.",
+ "chat.say.chapter.made": "capitolo {id} proposto in #{n}; i suoi autori sono stati taggati",
+ "chat.say.chapter.state": "capitolo {id}: {state}",
+ "chat.say.chapter.so_far": "La stanza finora, a capitoli (i messaggi restano interi: read --range, expand #N):"
 }

@@ -20,6 +20,7 @@ FEATURES = (
     ('prompts', ('brief', 'prompt', 'guide', 'help'), 'guides/lead-normal.md'),
     ('research', ('research',), 'guides/lead-research.md'),
     ('lessons', ('lessons', 'sources'), 'guides/lead-normal.md'),
+    ('chapter', ('chapter',), 'scripts/chat.py (cmd_chapter)'),
     ('preview', ('preview', 'vision'), 'help preview'),
     ('spawn', ('spawn',), 'skills/spawn/SKILL.md'),
     ('consult', ('spawn consult',), 'skills/spawn/SKILL.md'),

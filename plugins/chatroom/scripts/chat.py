@@ -5560,6 +5560,110 @@ def cmd_status(room, a):
                       'deadline': deadline_line(room).strip() or None, 'locks': Locks(room).lines()}, ensure_ascii=False))
 
 
+def chapters(room):
+    """exp-context I2: ROOM/chapters.json, the room's official summaries of closed stretches"""
+    return read_json(room.dir / 'chapters.json', [])
+
+
+def chapter_text(c):
+    return c['summary'] + ''.join(f" [{f['by']}: {f['text']}]" for f in c.get('fixes', []))
+
+
+def chapter_lines(room, cap=3000):
+    """the frozen chapters, one line each, oldest first, at most cap characters (the newest kept)"""
+    rows = [f"{c['id']} #{c['from']}-#{c['to']}: {' '.join(chapter_text(c).split())}" for c in chapters(room) if c.get('state') == 'frozen']
+    out, size = [], 0
+    for r in reversed(rows):
+        size += len(r) + 1
+        if out and size > cap:
+            break
+        out.append(r)
+    return list(reversed(out))
+
+
+def cmd_chapter(room, a):
+    """exp-context I2. chapter make FROM TO "summary" | make FROM TO --auto | fix ID "what is missing" | ok ID | freeze ID |
+    show ID | list. A chapter is the room's one summary of a closed stretch (#FROM-#TO): written once (by an agent, the
+    lead, or with --auto by the free model with the largest window), shown to the authors of the stretch, who add what is
+    missing (fix) or agree (ok); frozen when all of them answered or by the lead. recap, rotate and an agent coming back
+    from a compaction read the chapters instead of the old messages, which stay whole (read --range, expand #N)"""
+    w = a.pairs or ['list']
+    act, path = w[0], room.dir / 'chapters.json'
+    if act == 'list':
+        for c in chapters(room):
+            print(f"{c['id']} #{c['from']}-#{c['to']} [{c.get('state')}] {c.get('by')}: {' '.join(c['summary'].split())[:200]}")
+        return
+    if act in ('show', 'fix', 'ok', 'freeze'):
+        if len(w) < 2:
+            sys.exit(say('chat.err.chapter.usage'))
+        cid = w[1].upper()
+
+        def change(cs):
+            c = next((x for x in cs if x['id'] == cid), None)
+            if not c:
+                sys.exit(say('chat.err.chapter.none', id=cid))
+            if act == 'fix':
+                text = ' '.join(w[2:]).strip()
+                if not text or c.get('state') == 'frozen':
+                    sys.exit(say('chat.err.chapter.usage'))
+                c.setdefault('fixes', []).append({'by': a.name, 'text': text})
+            if act in ('fix', 'ok'):
+                c.setdefault('answered', [])
+                if a.name not in c['answered']:
+                    c['answered'].append(a.name)
+            if act == 'freeze' and a.name not in room.user_names() and a.name != c.get('by'):
+                sys.exit(say('chat.err.chapter.freeze_who'))
+            if act == 'freeze' or (act in ('fix', 'ok') and set(c.get('authors', [])) <= set(c['answered'])):
+                c['state'] = 'frozen'
+            return c
+        if act == 'show':
+            c = next((x for x in chapters(room) if x['id'] == cid), None)
+            return print(f"{c['id']} #{c['from']}-#{c['to']} [{c.get('state')}]: {chapter_text(c)}" if c else say('chat.err.chapter.none', id=cid))
+        out = []
+        room.locked(lambda: (lambda cs: (out.append(change(cs)), write_atomic(path, json.dumps(cs, ensure_ascii=False, indent=1))))(chapters(room)))
+        return print(say('chat.say.chapter.state', id=cid, state=out[0]['state']))
+    if act != 'make' or len(w) < 3 or not all(re.fullmatch(r'#?\d+', x) for x in w[1:3]):
+        sys.exit(say('chat.err.chapter.usage'))
+    lo, hi = sorted(int(x.lstrip('#')) for x in w[1:3])
+    msgs = [m for m in room.messages() if lo <= m['n'] <= hi and not m.get('kind')]
+    if not msgs:
+        sys.exit(say('chat.err.chapter.empty', a=lo, b=hi))
+    summary = ' '.join(w[3:]).strip()
+    if not summary and getattr(a, 'auto', False):
+        from spawn import context
+        from spawn.providers import complete
+        lib = context.librarian_route()
+        if not lib:
+            sys.exit(say('chat.err.chapter.no_model'))
+        body = '\n'.join(f"#{m['n']} {m['from']}: {m.get('text', '')}" for m in msgs)
+        got = complete(lib['adapter'], lib['model_id'], [
+            {'role': 'system', 'content': 'Summarize this stretch of a chat room for its participants, in its own language: the decisions with their #n, '
+                                          'who does what, the open points, the numbers that matter. At most 250 words, no preamble.'},
+            {'role': 'user', 'content': body}], max_tokens=900)
+        summary = (got.get('text') or '').strip()
+    if not summary:
+        sys.exit(say('chat.err.chapter.usage'))
+    users = room.user_names()
+    authors = sorted({m['from'] for m in msgs if m['from'] not in users and m['from'] != a.name})
+    box = []
+
+    def add():
+        cs = chapters(room)
+        if any(not (hi < c['from'] or lo > c['to']) for c in cs):
+            sys.exit(say('chat.err.chapter.overlap', a=lo, b=hi))
+        c = {'id': f'S{len(cs) + 1}', 'from': lo, 'to': hi, 'by': a.name, 'summary': summary, 'authors': authors, 'answered': [],
+             'fixes': [], 'state': 'frozen' if not authors else 'review', 'ts': int(time.time())}
+        write_atomic(path, json.dumps(cs + [c], ensure_ascii=False, indent=1))
+        box.append(c)
+    room.locked(add)
+    c = box[0]
+    if authors:
+        n = room.append(a.name, say('chat.say.chapter.proposed', id=c['id'], a=lo, b=hi, summary=summary,
+                                    tags=' '.join(f'@{x}' for x in authors)))
+        return print(say('chat.say.chapter.made', id=c['id'], n=n))
+    print(say('chat.say.chapter.state', id=c['id'], state='frozen'))
+
+
 def lead_draft(room):
     """exp-context C2: when the lead's context is heavy and its LEAD.md is missing or older than two hours, ROOM/LEAD.draft.md is
     rebuilt from the recap (at most every 15 minutes), for the lead to correct: it cannot know the user's words. Returns its path or None"""
@@ -5587,6 +5691,9 @@ def cmd_recap(room, a):
     c, items, users = room.config(), room.messages(), room.user_names()
     b = Board(room).load()
     out = [f"{c.get('title') or room.dir.name} · {c.get('topic', '')}" + (f" · {say('chat.word.goal')} {c['subtitle']}" if c.get('subtitle') else '')]
+    told = chapter_lines(room, 1500)
+    if told:                                          # exp-context I2: the closed stretches, as their chapters
+        out += [say('chat.say.chapter.so_far')] + told
     plan = max((m for m in items if not m.get('kind') and plan_version(m.get('text', '')) is not None), key=lambda m: m['n'], default=None)
     if plan:
         v = plan_version(plan['text'])
@@ -5727,6 +5834,9 @@ def cmd_rotate(room, a):
     text = fill_prompt(room, name, template, tools) + '\n\n' + say(
         'chat.say.rotate.resume', name=name, rules=rules or '-', state=state or '-', tasks='; '.join(tasks) or '-',
         lines=len(book.splitlines()), as_=as_)
+    told = chapter_lines(room)
+    if told:                                          # exp-context I2: the room so far, as its frozen chapters
+        text += '\n\n' + say('chat.say.chapter.so_far') + '\n' + '\n'.join(told)
     recent = [m for m in room.messages() if not m.get('kind') and (m['from'] == name or tags(m.get('text', ''), name) or tags_everyone(m.get('text', '')))][-ROTATE_RECENT:]
     if recent:                                        # idea 6 (dsh fork): the fresh agent starts from where the talk was, not only from its notes
         text += '\n\n' + say('chat.say.rotate.recent') + '\n' + '\n'.join(f"#{m['n']} {m['from']}: {' '.join(m.get('text', '').split())[:300]}" for m in recent)
@@ -7030,7 +7140,7 @@ CLI_COMMANDS = ['init', 'config', 'roster', 'post', 'read', 'wait', 'status', 't
             'serve', 'command', 'alerts', 'rooms', 'add', 'remove', 'task', 'board', 'check', 'notebook', 'mcp',
             'helpers', 'brief', 'prompt', 'research', 'guide', 'retire', 'look', 'go', 'expand', 'spawn', 'delivered', 'doctor',
             'recap', 'cost', 'heavy', 'rotate', 'vision', 'claims', 'lock', 'reopen', 'ack', 'deadline', 'group', 'append',
-            'help', 'lessons', 'preview', 'merge', 'procs', 'pause', 'resume', 'sources', 'close-steps']
+            'help', 'lessons', 'preview', 'merge', 'procs', 'pause', 'resume', 'sources', 'close-steps', 'chapter']
 
 
 def main():
@@ -7171,6 +7281,7 @@ def _main():
     p.add_argument('--ttl', type=int, help='lock acquire: minutes of the hold (default 30, 10 for the browser lock)')
     p.add_argument('--pid', type=int, help='lock acquire: the process using the resource; when it dies the hold ends')
     p.add_argument('--now', action='store_true', help='rotate: retire the agent now and write its fresh prompt (after it wrote its notebook)')
+    p.add_argument('--auto', action='store_true', help='chapter make: the free model with the largest window writes the summary')
     p.add_argument('--batch', type=int, help='alerts --until-line: after the first line that needs the lead, gather N s more into the same wake')
     p.add_argument('--until-line', action='store_true', help='alerts --follow: return after the first lines (run it as a background shell: its exit wakes the lead)')
     p.add_argument('--top', type=int, help='spawn ping, spawn consult: only the N models highest in the catalog')
@@ -7279,7 +7390,7 @@ def _main():
             sys.exit(say('chat.err.main.room_does_not_exist', dir=room.dir))
         commands = {'config': cmd_config, 'roster': cmd_roster, 'status': cmd_status, 'transcript': cmd_transcript,
                     'serve': cmd_serve, 'command': cmd_command, 'alerts': cmd_alerts, 'add': cmd_add, 'remove': cmd_remove,
-                    'task': cmd_task, 'board': cmd_board, 'check': cmd_check, 'notebook': cmd_notebook, 'mcp': cmd_mcp, 'recap': cmd_recap, 'cost': cmd_cost, 'heavy': cmd_heavy, 'rotate': cmd_rotate, 'lock': cmd_lock, 'reopen': cmd_reopen, 'vision': cmd_vision, 'claims': cmd_claims,
+                    'task': cmd_task, 'board': cmd_board, 'check': cmd_check, 'notebook': cmd_notebook, 'mcp': cmd_mcp, 'recap': cmd_recap, 'chapter': cmd_chapter, 'cost': cmd_cost, 'heavy': cmd_heavy, 'rotate': cmd_rotate, 'lock': cmd_lock, 'reopen': cmd_reopen, 'vision': cmd_vision, 'claims': cmd_claims,
                     'helpers': cmd_helpers, 'brief': cmd_brief, 'prompt': cmd_prompt,
                     'research': cmd_research, 'guide': cmd_guide, 'retire': cmd_retire, 'expand': cmd_expand, 'spawn': cmd_spawn,
                     'ack': cmd_ack, 'deadline': cmd_deadline, 'group': cmd_group, 'append': cmd_append, 'help': cmd_help,
