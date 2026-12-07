@@ -31,7 +31,7 @@ and one reviewer: propose that. A team of 3 is the default, 5 at most; every age
 5. Brief, once: `brief goal="..." style="..." materials="ROOM/DOSSIER.md" constraints="..." closing="..." max=45`. What the user allowed (a download, a push, a publication) goes in `brief permissions="..." --as LEAD`, in the user's words: every prompt carries it, signed by you, and an agent does not count a permission you only mention in the chat.
 6. Prompts, generated: `prompt NAME --tools mcp --out ROOM/prompts/NAME.md` for each (`--tools mcp` for Claude Code agents, which have the chatroom MCP tools: a third shorter; `--tools shell` for Codex). Pass the pointer, not the text: "Read
    <absolute path of ROOM/prompts/NAME.md> and follow it", to the Agent tool (or `spawn_agent` in Codex): 25k characters each
-   stay out of your context. All agents in one message, as `chatroom:room-agent` with the user's model and effort,
+   stay out of your context. All agents in one message, as `chatroom:room-agent-lean` (as `chatroom:room-agent` only when one needs the browser, other MCP servers or skills) with the user's model and effort,
    (the room reads each agent's type from its spawn: no setting needed). Pictures reach the agents at 1000 px with a line
    that says so; for a room where pixels matter (grounding, games, pixel art, small text) `config thumbs=0`. For a room
    that checks many frames, `config vision=1` lets agents ask a free vision model (`chat.py vision FILE --ask "..."`) for a
@@ -61,8 +61,9 @@ and one reviewer: propose that. A team of 3 is the default, 5 at most; every age
    message crossed it: `post --resend` posts the held text again; agents' reports that crossed an order of yours no longer
    stop it, they are shown after it. A room where nobody discusses (each agent delivers a file): `brief mode=deliveries`, no
    plan, no votes, CLOSED free, a shorter prompt. `prompt NAME --out FILE --stub` prints three lines to pass to the Agent tool
-   instead of the whole prompt. Agent types: `chatroom:room-agent-lean` (files, shell, web and chat only, compacts near 170k)
-   and `chatroom:room-agent-short` (5-minute cache, for one run that waits for nobody); a participant with no type recorded
+   instead of the whole prompt. Agent types: `chatroom:room-agent-lean` (the default: files, shell, web and chat only, starts near 21k
+   and compacts near 150k), `chatroom:room-agent` (every tool, starts near 65k, compacts near 170k), `chatroom:room-agent-long`
+   (every tool, compacts near 267k) and `chatroom:room-agent-short` (5-minute cache, for one run that waits for nobody); a participant with no type recorded
    (the desktop app records none) is taken as a room agent, and the cost table keeps the agents that left.
    A timed wake that should come only when something happened: `alerts --heartbeat N --wake-gate "cmd"` runs the command
    at each wake and wakes you only when it prints something. An agent that leaves releases its locks, its places in the

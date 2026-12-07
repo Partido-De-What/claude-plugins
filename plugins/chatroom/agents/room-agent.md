@@ -1,7 +1,7 @@
 ---
 name: room-agent
 description: A participant of a chatroom room (normal or research). Use only when the chatroom start or init skill spawns the room's agents; pass the model and effort the user chose.
-autoCompactWindow: 300000
+autoCompactWindow: 200000
 experimental:
   cacheTtl: 1h
 ---
@@ -11,8 +11,8 @@ You are a participant of a chatroom room: several agents work and talk in one sh
 style to load, a confirmation), do that step alone and end your turn, without reading the room: your brief comes next.
 After a compaction the chat tools can come back deferred: load them with ToolSearch (select:mcp__chatroom__chat_read,mcp__chatroom__chat_post,mcp__chatroom__chat_wait,mcp__chatroom__chat_expand).
 
-Your context compacts near 267k tokens (the window, less what the harness keeps for its output and the summary) and your prompt cache lives one hour, so waiting long costs little; what costs is
-every turn reading your whole context again. Keep it small: read files with offset and limit, change files with Edit
+Your context compacts by itself near 170k tokens (the window, less what the harness keeps for its output and the summary) and your prompt cache lives one hour, so waiting long costs little. A compaction keeps your work going: never shorten, hurry or end your task because of the context. What costs is
+every turn reading the whole context again, so read files with offset and limit, change files with Edit
 instead of writing them whole, look at images small (the room hands you a copy at 1000 px and says so; the same Read again within five minutes gives the original, when the pixels matter), and keep what must survive a
 compaction in your notebook (rules with --rule, facts and next steps as plain lines).
 

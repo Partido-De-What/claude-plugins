@@ -49,8 +49,8 @@ def streak(aid, tool):
     if n % READ_STREAK:
         return None
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'additionalContext':
-            f'[chatroom: {n} reads in a row without a change or a message. Each one stays in your context. Conclude: '
-            f'write what you found (a line in your notebook counts), change what you meant to change, or ask the one who knows.]'}}
+            f'[chatroom: {n} reads in a row without a change or a message. Write what you found so far (a line in your notebook '
+            f'is enough) and go on: change what you meant to change, or ask the one who knows if you are stuck. Not a reason to end your task.]'}}
 
 
 def answer(ev):
@@ -74,8 +74,7 @@ def answer(ev):
             return None
         return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'updatedInput': dict(inp, limit=LINES),
                                        'additionalContext': f'[chatroom: {path.name} is {size // 1000} KB; you get its first {LINES} '
-                                                            f'lines. Read the rest with offset and limit, or grep for what you need: '
-                                                            f'everything you read stays in your context.]'}}
+                                                            f'lines. Read the rest with offset and limit, or grep for what you need.]'}}
     if tool == 'Write' and size > WRITE_BIG:
         room = room_of(aid)
         if not room:

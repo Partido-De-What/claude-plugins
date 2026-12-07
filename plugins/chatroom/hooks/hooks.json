@@ -13,6 +13,49 @@
             "command": "py=$(command -v python || command -v python3) || exit 0; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/manifest.py\" recover --auto; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/merge.py\" --auto; exit 0"
           }
         ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "py=$(command -v python || command -v python3) && exec \"$py\" -S -E \"${CLAUDE_PLUGIN_ROOT}/scripts/ctxhook.py\""
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "py=$(command -v python || command -v python3) && exec \"$py\" -S -E \"${CLAUDE_PLUGIN_ROOT}/scripts/ctxhook.py\""
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "py=$(command -v python || command -v python3) && exec \"$py\" -S -E \"${CLAUDE_PLUGIN_ROOT}/scripts/ctxhook.py\""
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "py=$(command -v python || command -v python3) && exec \"$py\" -S -E \"${CLAUDE_PLUGIN_ROOT}/scripts/ctxhook.py\""
+          }
+        ]
       }
     ],
     "PreToolUse": [
