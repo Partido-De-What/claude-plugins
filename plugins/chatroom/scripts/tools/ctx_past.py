@@ -21,60 +21,8 @@ def transcripts():
             yield f
 
 
-def scan(path):
-    """[('req', ctx, out, ts) | ('compact', pre, ts, dur) | ('read', file) | ('expand',)] in order"""
-    seen, out = set(), []
-    for line in open(path, encoding='utf-8', errors='replace'):
-        try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        if d.get('subtype') == 'compact_boundary':
-            m = d.get('compactMetadata') or {}
-            out.append(('compact', int(m.get('preTokens') or 0), d.get('timestamp', ''), int(m.get('durationMs') or 0)))
-            continue
-        msg = d.get('message') or {}
-        if d.get('type') != 'assistant' or not isinstance(msg, dict):
-            continue
-        mid = msg.get('id')
-        u = msg.get('usage') or {}
-        if mid and mid not in seen and u:
-            seen.add(mid)
-            ctx = int(u.get('input_tokens') or 0) + int(u.get('cache_read_input_tokens') or 0) + int(u.get('cache_creation_input_tokens') or 0)
-            out.append(('req', ctx, int(u.get('output_tokens') or 0), d.get('timestamp', '')))
-        for b in msg.get('content') or []:
-            if not isinstance(b, dict) or b.get('type') != 'tool_use':
-                continue
-            name, inp = b.get('name', ''), b.get('input') or {}
-            if name == 'Read' and inp.get('file_path'):
-                out.append(('read', str(inp['file_path']).replace('\\', '/').lower()))
-            elif name.endswith('chat_expand') or (name == 'Bash' and (' expand ' in str(inp.get('command')) or '--range' in str(inp.get('command')))):
-                out.append(('expand',))
-    return out
-
-
-def measure(ev):
-    """per compaction: (pre, post, factor, seconds, regret_reads, expands_after); and the request contexts"""
-    rows, before, i = [], set(), 0
-    while i < len(ev):
-        e = ev[i]
-        if e[0] == 'read':
-            before.add(e[1])
-        if e[0] == 'compact':
-            post = next((x[1] for x in ev[i + 1:] if x[0] == 'req'), None)
-            after, exp = set(), 0
-            for x in ev[i + 1:]:
-                if x[0] == 'compact':
-                    break
-                if x[0] == 'read':
-                    after.add(x[1])
-                if x[0] == 'expand':
-                    exp += 1
-            if post and e[1]:
-                rows.append((e[1], post, e[1] / post, e[3] / 1000, len(after & before), len(after), exp))
-            before = set()
-        i += 1
-    return rows
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from cost import compactions as measure, context_events as scan  # noqa: E402  (one reader for the bench and for chat.py cost context)
 
 
 def replay(ctxs, outs, threshold, post):

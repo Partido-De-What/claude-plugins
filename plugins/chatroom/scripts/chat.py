@@ -3303,6 +3303,11 @@ def cmd_notebook(room, a):
         if not any(re.match(rf'\s*{k}\s*:', x, re.I) for x in text.split('|') for k in STATE_PARTS):
             print(say('chat.say.cmd_notebook.state_parts'))
         return print(say('chat.say.cmd_notebook.noted_in', path=state))
+    if getattr(a, 'fresh', False):                   # exp-context B2: the agent asks for a fresh context at a boundary of its work
+        if not state_fresh(room, a.name):
+            sys.exit(say('chat.err.cmd_notebook.fresh_needs_state'))
+        (room.dir / 'notes' / f'{a.name}.fresh.txt').write_text(str(time.time()), encoding='utf-8')
+        return print(say('chat.say.cmd_notebook.fresh_noted'))
     if text and getattr(a, 'rule', False):
         rules.parent.mkdir(exist_ok=True)
         with rules.open('a', encoding='utf-8') as f:
@@ -3532,6 +3537,7 @@ def ground_lacks(proof):
 PROOF_RUN = re.compile(r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b|\b(?:commit|tests?|pytest|suite)\b', re.IGNORECASE)
 ROTATE_STATE_MAX = 4000   # characters of the state a rotated prompt carries (states measured in a real room: 0.7k to 3.8k)
 CTX_ROTATE = 150_000      # tokens of one agent's context: each turn reads it all again; past this the lead rotates it
+DEAD_ROTATE = 80_000      # exp-context I3: an idle agent past its cache life with this much context is rotated, not resumed (a fresh lean agent starts near 21k)
 _AGENT_FILES = {}
 
 
@@ -3828,7 +3834,9 @@ def failures(room, now=None):
             ctx = (costs.get(k) or {}).get('context') or 0
             if ctx >= LEAD_CTX:
                 state = (Path(room.dir).resolve() / 'LEAD.md').as_posix()
-                out.append((f'ctx:{k}:{ctx // 100_000}', say('chat.check.lead_context', k=k, ctx=ctx // 1000, state=state)))
+                draft = lead_draft(room)
+                out.append((f'ctx:{k}:{ctx // 100_000}', say('chat.check.lead_context', k=k, ctx=ctx // 1000, state=state)
+                            + (say('chat.check.lead_draft', path=draft.as_posix()) if draft else '')))
     except Exception:
         pass
     if not is_shut(room, items) and not winding(room, items):
@@ -3881,11 +3889,24 @@ def failures(room, now=None):
         out.append((f"stale:{','.join(stale)}", say('chat.say.cmd_prompt.stale_install', path=chat_for_agents(), files=', '.join(stale[:6]))))
     for k, aid in room.roster().items():
         ctx = agent_context(aid)
-        if ctx and ctx >= (350_000 if room.long_cache(k) else CTX_ROTATE):   # room agents compact by themselves at 200k/300k
-            mine = [t['id'] for t in board['tasks'] if t['owner'] == k and t['state'] == 'taken']
+        lead = (config.get('self_names') or ['LEAD'])[0]
+        cmd = f'python "{str(chat_for_agents()).replace(chr(92), "/")}" rotate {k} --room "{str(Path(room.dir).resolve()).replace(chr(92), "/")}" --as {lead}'   # slashes, as the other commands the room prints
+        mine = [t['id'] for t in board['tasks'] if t['owner'] == k and t['state'] == 'taken']
+        top = 350_000 if room.long_cache(k) else CTX_ROTATE
+        if ctx and DEAD_ROTATE <= ctx < top and not mine:    # exp-context I3: after its cache died a resume writes the whole context again
+            f = agent_file(aid)
+            try:
+                mt = f.stat().st_mtime if f else 0
+            except OSError:
+                mt = 0
+            idle = time.time() - mt if mt else 0
+            if idle >= (3600 if room.long_cache(k) else 300):
+                out.append((f'ctx:{k}:dead:{int(mt)}', say('chat.check.rotate_dead', k=k, ctx=ctx // 1000, minutes=int(idle // 60), cmd=cmd)))
+        fresh = room.dir / 'notes' / f'{k}.fresh.txt'
+        if fresh.exists():                            # exp-context B2: the agent itself asked for a fresh context (notebook --fresh)
+            out.append((f'fresh:{k}:{int(fresh.stat().st_mtime)}', say('chat.check.fresh_asked', k=k, at=time.strftime('%H:%M', time.localtime(fresh.stat().st_mtime)), cmd=cmd)))
+        if ctx and ctx >= top:                        # room agents compact by themselves at 180k/200k/300k
             last = next((t['id'] for t in sorted(board['tasks'], key=lambda t: -t.get('ts', 0)) if t['owner'] == k and t['state'] == 'done'), '')
-            lead = (config.get('self_names') or ['LEAD'])[0]
-            cmd = f'python "{str(chat_for_agents()).replace(chr(92), "/")}" rotate {k} --room "{str(Path(room.dir).resolve()).replace(chr(92), "/")}" --as {lead}'   # slashes, as the other commands the room prints
             if mine:                                  # not in the middle of a task: at its delivery (0.19.9: the line came mid-task and was sent back by hand)
                 out.append((f"ctx:{k}:{ctx // 100_000}", say('chat.check.context_high_task', k=k, ctx=ctx // 1000, ids=', '.join(mine))))
             elif last:                                # it delivered: now, with the commands ready
@@ -5535,6 +5556,26 @@ def cmd_status(room, a):
                       'deadline': deadline_line(room).strip() or None, 'locks': Locks(room).lines()}, ensure_ascii=False))
 
 
+def lead_draft(room):
+    """exp-context C2: when the lead's context is heavy and its LEAD.md is missing or older than two hours, ROOM/LEAD.draft.md is
+    rebuilt from the recap (at most every 15 minutes), for the lead to correct: it cannot know the user's words. Returns its path or None"""
+    import contextlib
+    import io
+    real, draft = room.dir / 'LEAD.md', room.dir / 'LEAD.draft.md'
+    try:
+        if real.exists() and time.time() - real.stat().st_mtime < 7200:
+            return None
+        if draft.exists() and time.time() - draft.stat().st_mtime < 900:
+            return draft
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_recap(room, None)
+        draft.write_text(say('chat.say.lead_draft.head', at=time.strftime('%d/%m %H:%M')) + '\n' + buf.getvalue(), encoding='utf-8')
+        return draft
+    except Exception:                                 # a draft is a help, never a fault of the check
+        return None
+
+
 def cmd_recap(room, a):
     """chat.py recap: the room in about fifteen lines, rebuilt from its files, for a lead whose context was compacted or
     grew heavy: the goal, the plan and its votes, the board, each participant's state, what waits for the lead, the
@@ -5665,6 +5706,7 @@ def cmd_rotate(room, a):
     except (OSError, ValueError):
         since, stale = 0, False
     asked.unlink(missing_ok=True)
+    (notes / f'{name}.fresh.txt').unlink(missing_ok=True)     # exp-context B2: the agent's own ask is answered
     if not state:                                     # a fresh agent with rules and no state starts blind: say it, do not block
         print(say('chat.say.rotate.no_state', name=name))
     elif stale:                                       # once retired, the old agent cannot write its notebook any more: its last state would be lost
@@ -5778,6 +5820,8 @@ def cmd_cost(room, a):
         except (OSError, ValueError, KeyError):
             version = '?'
         return print('\n'.join(lessons.scorecard(room, cost.room_costs(room), version)))
+    if a.pairs[:1] == ['context']:                    # exp-context B7: compactions, before and after, regret, rules kept
+        return print('\n'.join(cost.context_table(room)))
     print('\n'.join(cost.table(cost.room_costs(room), room.config().get('self_names', []))))
 
 
@@ -7140,6 +7184,7 @@ def _main():
                    help='research init/amend: one stable build folder for every worktree (a path, or nothing for one beside them; off clears it): the build script finds it in CHATROOM_BUILD_DIR')
     p.add_argument('--precheck', help='research init/amend: a command that must exit 0 before each run (idle VRAM, no stray server)')
     p.add_argument('--rule', action='store_true', help='notebook: a rule of yours, kept word for word and shown first')
+    p.add_argument('--fresh', action='store_true', help='notebook: ask the lead for a fresh context (write your state first)')
     p.add_argument('--stay', action='store_true', help='research seal: seal but open phase 2 only at the next phase next')
     p.add_argument('--reason', help='why: research revoke, hold, allow-fix, amend (judging after the baseline)')
     p.add_argument('--phase', type=int, help='research verdict: the phase judged')

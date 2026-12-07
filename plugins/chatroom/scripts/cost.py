@@ -150,6 +150,103 @@ def checks(costs):
     return out
 
 
+def context_events(path):
+    """exp-context B7: one transcript as [('req', context, output, ts) | ('compact', pre_tokens, ts, ms) | ('read', file) | ('expand',)]:
+    the paper's measures of context management (arXiv 2611.34147, Fig. 6 and 8), read from what Claude Code already writes"""
+    seen, out = set(), []
+    try:
+        f = open(path, encoding='utf-8', errors='replace')
+    except OSError:
+        return out
+    with f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get('subtype') == 'compact_boundary':
+                m = d.get('compactMetadata') or {}
+                out.append(('compact', int(m.get('preTokens') or 0), d.get('timestamp', ''), int(m.get('durationMs') or 0)))
+                continue
+            msg = d.get('message') or {}
+            if d.get('type') != 'assistant' or not isinstance(msg, dict):
+                continue
+            u, mid = msg.get('usage') or {}, msg.get('id')
+            if mid and mid not in seen and u:
+                seen.add(mid)
+                ctx = int(u.get('input_tokens') or 0) + int(u.get('cache_read_input_tokens') or 0) + int(u.get('cache_creation_input_tokens') or 0)
+                out.append(('req', ctx, int(u.get('output_tokens') or 0), d.get('timestamp', '')))
+            for b in msg.get('content') or []:
+                if not isinstance(b, dict) or b.get('type') != 'tool_use':
+                    continue
+                name, inp = b.get('name', ''), b.get('input') or {}
+                if name == 'Read' and inp.get('file_path'):
+                    out.append(('read', str(inp['file_path']).replace('\\', '/').lower()))
+                elif name.endswith('chat_expand') or (name == 'Bash' and re.search(r'\bexpand\b|--range', str(inp.get('command')))):
+                    out.append(('expand',))
+    return out
+
+
+def compactions(ev):
+    """per compaction: (before, after, factor, seconds, files read again that were read before it, reads after it, expands after it)"""
+    rows, before = [], set()
+    for i, e in enumerate(ev):
+        if e[0] == 'read':
+            before.add(e[1])
+        if e[0] != 'compact':
+            continue
+        post = next((x[1] for x in ev[i + 1:] if x[0] == 'req'), None)
+        after, exp = set(), 0
+        for x in ev[i + 1:]:
+            if x[0] == 'compact':
+                break
+            if x[0] == 'read':
+                after.add(x[1])
+            exp += x[0] == 'expand'
+        if post and e[1]:
+            rows.append((e[1], post, e[1] / post, e[3] / 1000, len(after & before), len(after), exp))
+        before = set()
+    return rows
+
+
+def context_table(room):
+    """chat.py cost context: per agent and lead, its first context, the compactions with the context before and after, how much
+    each one shrank it, how often a file read before it was read again after it (the regret), and the rules its summaries kept
+    (ctxhook.py PostCompact)"""
+    import statistics
+    try:
+        left = json.loads((room.dir / 'roster.left.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        left = {}
+    who = [(n, transcript_of(agent_id=a)) for n, a in {**(left if isinstance(left, dict) else {}), **room.roster()}.items()
+           if re.fullmatch(r'[0-9a-z]{8,40}', str(a))]
+    try:
+        sessions = json.loads((room.dir / 'sessions.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        sessions = {}
+    who += [(n, transcript_of(session_id=s)) for s, n in (sessions.items() if isinstance(sessions, dict) else []) if n in room.config().get('self_names', [])]
+    kept = {}
+    try:
+        for line in (room.dir / 'events.jsonl').read_text(encoding='utf-8').splitlines():
+            e = json.loads(line)
+            m = re.search(r'rules kept (\d+)/(\d+)', str(e.get('detail') or '')) if e.get('kind') == 'ctx' else None
+            if m:
+                k = kept.setdefault(e.get('name'), [0, 0])
+                k[0], k[1] = k[0] + int(m.group(1)), k[1] + int(m.group(2))
+    except (OSError, ValueError):
+        pass
+    med = lambda xs: f'{statistics.median(xs) / 1000:.0f}k' if xs else '-'
+    rows = [f"{'who':12} {'start':>6} {'compact':>7} {'before':>7} {'after':>6} {'factor':>6} {'regret':>6} {'rules':>7}"]
+    for name, p in who:
+        ev = context_events(p) if p else []
+        reqs, cs = [e[1] for e in ev if e[0] == 'req'], compactions(ev)
+        k = kept.get(name)
+        rows.append(f"{name:12} {med(reqs[:1]):>6} {len(cs):>7} {med([c[0] for c in cs]):>7} {med([c[1] for c in cs]):>6} "
+                    f"{(f'{statistics.median(c[2] for c in cs):.1f}x' if cs else '-'):>6} "
+                    f"{(f'{sum(1 for c in cs if c[4]) / len(cs):.0%}' if cs else '-'):>6} {(f'{k[0]}/{k[1]}' if k else '-'):>7}")
+    return rows
+
+
 def _prova():
     import tempfile
     d = Path(tempfile.mkdtemp(prefix='cost_')) / 't.jsonl'
@@ -174,6 +271,14 @@ def _prova():
     _STATE.clear()
     t = scan(d, _ts('2026-10-30T10:05:00'))                                       # reset at 10:05: only m3 and m4
     assert t['requests'] == 2 and t['rewrites'] == 0, t
+    c = d.with_name('c.jsonl')                                                    # B7: a compaction, its before and after, the regret
+    read = lambda mid, f, ctx: json.dumps({'type': 'assistant', 'message': {'id': mid, 'content': [{'type': 'tool_use', 'name': 'Read', 'input': {'file_path': f}}],
+                                           'usage': {'input_tokens': 1, 'cache_read_input_tokens': ctx}}})
+    c.write_text('\n'.join([read('a', 'X/a.py', 60000), read('b', 'X/b.py', 160000),
+                            json.dumps({'subtype': 'compact_boundary', 'compactMetadata': {'preTokens': 170000, 'durationMs': 60000}}),
+                            read('c', 'x/A.py', 85000), read('d', 'x/z.py', 90000)]) + '\n', encoding='utf-8')
+    rows = compactions(context_events(c))
+    assert rows == [(170000, 85001, 170000 / 85001, 60.0, 1, 2, 0)], rows
     print('cost prova ok')
 
 
