@@ -24,7 +24,7 @@ FEATURES = (
     ('spawn', ('spawn',), 'skills/spawn/SKILL.md'),
     ('consult', ('spawn consult',), 'skills/spawn/SKILL.md'),
     ('council', ('spawn council',), 'skills/spawn/SKILL.md'),
-    ('catalog', ('spawn refresh', 'spawn ping', 'spawn blocks', 'spawn caps', 'spawn status'), 'skills/spawn/SKILL.md'),
+    ('catalog', ('spawn refresh', 'spawn ping', 'spawn blocks', 'spawn caps', 'spawn status', 'spawn context'), 'skills/spawn/SKILL.md'),
     ('install', ('doctor', 'manifest', 'recover', 'merge'), 'skills/update/SKILL.md'),
     ('relays', ('serve', 'mcp', 'alerts', 'delivered', 'look', 'go'), 'README.md'),
 )

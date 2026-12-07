@@ -113,6 +113,17 @@ def texts(room, items):
     return out
 
 
+def keep(room, text, out=''):
+    """exp-context: an original kept by its hash in the same store, so chat_expand ID gives it back (a role's collapsed or handed
+    over history); returns the id"""
+    k, d = key(text), _dir(room)
+    d.mkdir(exist_ok=True)
+    tmp = d / f'{k}.{os.getpid()}.{threading.get_ident()}.tmp'
+    tmp.write_text(json.dumps({'orig': text, 'out': out, 'saved': 0}, ensure_ascii=False), encoding='utf-8')
+    os.replace(tmp, d / f'{k}.json')
+    return k
+
+
 def expand(room, k):
     """the original of a compressed text"""
     if not (isinstance(k, str) and len(k) == 12 and all(c in '0123456789abcdef' for c in k)):

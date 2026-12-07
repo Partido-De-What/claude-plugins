@@ -29,7 +29,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from spawn import errors
+from spawn import context, errors
 from spawn.consult import RATE_SWITCH, STALL     # S4 C2, only for a role that has another host: a silent stream and a long wait are left
 
 ATTEMPTS_WITH_ALTERNATIVE = 3
@@ -77,7 +77,8 @@ HANDOVER = ('Your context is almost full and will be renewed. Write your handove
             'task and where it is, the decisions taken (with #n), the open points, the files and commands that matter. '
             'Text only, no tool.')
 TEXT = {  # shortcut: the room's own words for the notices, until the i18n pass of F8 moves them to locales (spawn.role.*)
-    'en': {'switch': '🚪 {name}: change of door {old} → {new} (the provider cache is lost)',
+    'en': {'idle': '{pct}%: waiting for the room (no request to my model until a message comes)',
+           'switch': '🚪 {name}: change of door {old} → {new} (the provider cache is lost)',
            'notokens': '📟 {name} has no tokens left: every host of {model} is used up. @{user} pick the replacement (Sostituisci card).',
            'stopped': '⛔ {name} stopped: {kind} on {provider}. @{user} the key or the account needs you.',
            'replaced': '🔁 {name} now runs on {model} ({provider}).',
@@ -86,7 +87,8 @@ TEXT = {  # shortcut: the room's own words for the notices, until the i18n pass 
            'loop': '⛔ {name} stopped: it repeats {tool} and gets the same answer. @{user} look at what it is stuck on.',
            'handover_failed': '🧳 {name}: the handover failed ({kind}), its history stays as it is.',
            'stuck': '⛔ {name} stopped: its context does not shrink ({n} handovers, none worked). @{user} the role needs a smaller task or a model with a bigger window.'},
-    'it': {'switch': '🚪 {name}: cambio porta {old} → {new} (la cache del provider si perde)',
+    'it': {'idle': '{pct}%: in attesa della stanza (nessuna richiesta al mio modello finché non arriva un messaggio)',
+           'switch': '🚪 {name}: cambio porta {old} → {new} (la cache del provider si perde)',
            'notokens': '📟 {name} senza token: tutte le strade di {model} sono esaurite. @{user} scegli il sostituto (scheda Sostituisci).',
            'stopped': '⛔ {name} fermo: {kind} su {provider}. @{user} la chiave o l\'account chiedono te.',
            'replaced': '🔁 {name} ora gira su {model} ({provider}).',
@@ -314,7 +316,8 @@ class Runner(threading.Thread):
         others = ', '.join(n for n in c.get('participants', []) if n != self.name) or '-'
         return PROMPT.format(name=self.name, title=c.get('title') or c.get('topic', ''), others=others,
                              mission=role.get('mission', ''), language='Italian' if c.get('lang') == 'it' else 'English',
-                             shell=('\nshell runs a command in your own folder.' if 'shell' in role.get('tools', []) else ''))
+                             shell=('\nshell runs a command in your own folder.' if 'shell' in role.get('tools', []) else '')) + (
+            context.RULES if context.mode(self.model(role), c) == 'model' else '')
 
     def history(self, role):
         try:
@@ -346,12 +349,33 @@ class Runner(threading.Thread):
         r, mt = role['route'], role.get('max_tokens') or MAX_TOKENS
         return max(mt, min(REASONING_TOKENS, r.get('max_out') or REASONING_TOKENS)) if r.get('reasoning') else mt
 
+    def model(self, role):
+        """the model the context counts and the gate are kept for: its canonical name, else its route"""
+        return role.get('canonical') or self.road(role)
+
+    def useful(self, role):
+        """exp-context I5 and FACTCHECK 2.2: what the history may fill: the soft budget (config spawn_budget, a role's 'budget',
+        64k) or the window when smaller, less the answer's room, the host's tokens a minute and its cap on one request"""
+        from spawn.limiter import LIMITER
+        r, out = role['route'], self.budget(role)
+        soft = int(role.get('budget') or self.room.config().get('spawn_budget') or context.SOFT_BUDGET)
+        q = (LIMITER.route(r['adapter'], r['model_id']) if hasattr(LIMITER, 'route') else None) or {}
+        lims = [min(r.get('ctx') or DEFAULT_CTX, soft) - out, HOST_INPUT.get(r['adapter'], 10 ** 12)]
+        if isinstance(q.get('limit_tokens'), (int, float)) and q['limit_tokens'] > 0:
+            lims.append(q['limit_tokens'] - out)
+        return max(1, int(min(lims)))                    # a window smaller than the answer's room: any history is full
+
     def call(self, role, h, tools=True, max_tokens=None):
         r = role['route']
         compact = self.compact(role)
         if bool(role.get('compact')) != compact:          # per host, again at every change of door; the role's line says it
             role = update(self.room, self.name, compact=compact)
         defs = tool_defs(role, self.room, compact) if tools else None
+        if defs is not None:                              # exp-context: the model's own tools, when its gate lets it manage
+            if context.mode(self.model(role), self.room.config()) == 'model':
+                defs = defs + [context.COLLAPSE]
+            if role.get('archived'):
+                defs = defs + [context.RECALL]
         mt = max_tokens or self.budget(role)
         here = f"{r['adapter']}:{r['model_id']}"        # another free host of the model: give this one 3 tries, not the limiter's 10
         alt = role.get('canonical') and best_route(self.room, role['canonical'], self.name, exclude=(here, *role.get('tried', [])))
@@ -405,43 +429,109 @@ class Runner(threading.Thread):
                 update(self.room, self.name, state='stopped', error=f'{kind}: {str(e)[:200]}')
                 self.room.append(self.name, _say(self.room, 'stopped', name=self.name, kind=kind, provider=role['route']['adapter']))
 
+    def pct(self):
+        """the percentage of the role's last status in the room, 0 without one"""
+        for m in reversed(self.room.messages()):
+            st = m.get('state') if m.get('from') == self.name else None
+            if isinstance(st, dict) and 'pct' in st:
+                return re.sub(r'[^\d]', '', str(st['pct'])) or 0
+        return 0
+
+    def wait_room(self, h, how):
+        """exp-context I8: the role's turn is over and it waits for the room. Only a message goes into its history, and only
+        then the next step asks the model; an empty wait asks nothing (before, every expired wait was one request with the
+        whole history: about 160 a day for a role that waits)"""
+        import chat
+        t0 = time.time()
+        text, _ = chat.mcp_call(self.room, self.name, 'chat_wait', {'timeout': WAIT}, self.stop)
+        if '--- #' not in (text or ''):
+            if (text or '').lstrip().startswith('*** TIMER'):    # the silence timer: an idle status on its behalf, with no request
+                chat.mcp_call(self.room, self.name, 'chat_post', {'text': _say(self.room, 'idle', pct=self.pct()), 'status': True, 'idle': True}, self.stop)
+            elif time.time() - t0 < 5:                   # back at once with nothing new: a brake
+                self.stop.wait(BRAKE)
+            return False
+        h.append({'role': 'user', 'content': context.tagged(h, text) if how == 'model' else text})
+        self.save(h)
+        return True
+
     def step(self, role):
         from spawn.limiter import LIMITER
+        last = self.history(role)
+        if last[-1].get('role') == 'assistant' and not last[-1].get('tool_calls'):   # its turn is over: no request until a message comes
+            if not self.wait_room(last, context.mode(self.model(role), self.room.config())):
+                return
         r = role['route']
         q = LIMITER.route(r['adapter'], r['model_id']) if hasattr(LIMITER, 'route') else None
         if q and q.get('quota') == 0:                     # the provider said this host's quota is over: change door before calling
             raise errors.ProviderError('quota', None, None, 'no quota left on this host (limiter)')
         h = self.history(role)
+        model, room_for = self.model(role), self.useful(role)
+        how = context.mode(model, self.room.config())
+        if role.get('ctx_model') != model:                # exp-context A5: a role counts once for its model's gate
+            role = update(self.room, self.name, ctx_model=model, ctx_collapsed=False)
+            context.count(model, roles=1)
         size, host = self.size(role, h), HOST_INPUT.get(role['route']['adapter'], 10 ** 12)
-        if size > CTX_SHARE * (role['route'].get('ctx') or DEFAULT_CTX) or size > host:
+        if size > context.ADDRESS_AT * room_for:          # I1: what has an address in the room goes first, with no request
+            h, n = context.address(h)
+            if n:
+                self.known = None
+                self.save(h)
+                size = self.size(role, h)
+                context.count(model, address_passes=1)
+        if size > (context.MODEL_HANDOVER_AT if how == 'model' else context.HANDOVER_AT) * room_for or size > host:
             h = self.handover(role, h, full=size > host)
         asked = len(h)
         r = self.call(role, h)
         used = role.get('usage') or {}
         u = r.get('usage') or {}
         declared = int(u.get('prompt_tokens') or 0)
+        cached = int((u.get('prompt_tokens_details') or {}).get('cached_tokens') or 0)    # A7: what the host kept in its cache
         self.known = (declared, asked, self.road(role)) if declared > 0 else None
-        update(self.room, self.name, state='service', handovers=0, refused=0,        # a step that worked: the counts of S3 and S9 start again
-               usage={'in': used.get('in', 0) + declared, 'out': used.get('out', 0) + int(u.get('completion_tokens') or 0),
-                      'cost': used.get('cost', 0) + float(u.get('cost') or 0)})
+        role = update(self.room, self.name, state='service', handovers=0, refused=0,        # a step that worked: the counts of S3 and S9 start again
+                      usage={'in': used.get('in', 0) + declared, 'out': used.get('out', 0) + int(u.get('completion_tokens') or 0),
+                             'cost': used.get('cost', 0) + float(u.get('cost') or 0), 'cached': used.get('cached', 0) + cached})
+        if declared:
+            context.count(model, prompt_tokens=declared, cached_tokens=cached)
         h.append(r['message'])
         if r['tool_calls']:
             looped = ''
             for c in r['tool_calls']:
                 t0 = time.time()
-                out = run_tool(self.room, role, c, self.stop)
+                name = (c.get('function') or {}).get('name')
+                try:
+                    args = json.loads((c.get('function') or {}).get('arguments') or '{}')
+                except ValueError:
+                    args = {}
+                if name == 'context_collapse' and how == 'model':
+                    h, out = self.collapse(role, h, args if isinstance(args, dict) else {}, room_for, model)
+                elif name == 'recall' and role.get('archived'):
+                    out = context.recall(self.room, role, args if isinstance(args, dict) else {}, self.complete, self.stop)
+                    context.count(model, reopens=1)
+                else:
+                    out = run_tool(self.room, role, c, self.stop)
+                    if name == 'chat_expand' and isinstance(args, dict) and str(args.get('id', '')).strip('#') in (role.get('archived') or []):
+                        context.count(model, reopens=1)       # an archived range opened again: the paper's Fig. 6, right
+                raw = out
+                if how == 'model':                        # the tag and the usage line are saved with the answer: the prefix stays cached
+                    out = context.tagged(h, out) + context.usage_line((self.size(role, h) + tokens([{'role': 'tool', 'content': out}])) / room_for, room_for)
                 h.append({'role': 'tool', 'tool_call_id': c['id'], 'content': out})
-                looped = self.repeats(c, out, time.time() - t0) or looped
+                looped = self.repeats(c, raw, time.time() - t0) or looped
             if looped:
                 h = self.loop(role, h, looped)
-        else:                                            # the turn is over: wait for the room, then go on with it
-            import chat
-            t0 = time.time()
-            text, _ = chat.mcp_call(self.room, self.name, 'chat_wait', {'timeout': WAIT}, self.stop)
-            h.append({'role': 'user', 'content': text or 'nothing new'})
-            if time.time() - t0 < 5 and '--- #' not in (text or ''):   # back at once with nothing new (the silence timer): a brake, or the free quota burns
-                self.stop.wait(BRAKE)
-        self.save(h)
+        self.save(h)                                     # a turn with no tool call is over: the next step waits for the room
+
+    def collapse(self, role, h, args, room_for, model):
+        """the role's own context_collapse: (history, answer). Counted for the gate and the paper's measures"""
+        before = self.size(role, h)
+        new, out, saved = context.collapse(self.room, h, args, before / room_for)
+        if saved:
+            self.known = None
+            k = re.search(r'chat_expand ([0-9a-f]{12})', out)
+            first = not role.get('ctx_collapsed')
+            update(self.room, self.name, ctx_collapsed=True, archived=((role.get('archived') or [])[-19:] + [k.group(1)]) if k else role.get('archived'))
+            context.count(model, collapses=1, factor=round(before / max(1, before - saved), 2),
+                          **({'roles_collapsing': 1, 'first_use': round(before / room_for, 2)} if first else {}))
+        return new, out
 
     def road(self, role):
         return f"{role['route']['adapter']}:{role['route']['model_id']}"
@@ -481,7 +571,7 @@ class Runner(threading.Thread):
             h.append({'role': 'user', 'content': LOOP_NOTICE.format(name=name)})
         elif self.loops == 2:
             self.save(h)                                  # the step's answer and tool results stay if the handover raises
-            h = self.handover(role, h)
+            h = self.handover(role, h, keep=False)        # a loop: its turns are not worth keeping word for word
         else:
             self.halt(role, 'loop', 'loop', tool=name)
         return h
@@ -509,7 +599,7 @@ class Runner(threading.Thread):
             out.pop(0)
         return [h[0]] + out
 
-    def handover(self, role, h, full=False):
+    def handover(self, role, h, full=False, keep=True):
         """the role writes its handover, which goes to its notebook and starts the new history; full: the provider said
         the context is full, so only the last messages (a tail by tokens) are given to write it. S9: when the host says even that
         is too much, once more with a shorter tail and the tool answers cut; if that fails too the history stays as it is
@@ -535,7 +625,17 @@ class Runner(threading.Thread):
         update(self.room, self.name, handover=notes)
         chat.write_handoff(self.room, self.name, notes)
         self.room.append(self.name, _say(self.room, 'handover', name=self.name), 'board')
-        h = [h[0], {'role': 'user', 'content': f'{START}\n\nYour handover from the context before:\n{notes}'}]
+        import compress
+        kept = self.tail(h, int(2 * context.TAIL_SHARE * self.useful(role)))[1:] if keep and not full else []   # exp-context A4: the last turns stay word for word (not when the host refused the size)
+        gone = h[1:len(h) - len(kept)]
+        k = compress.keep(self.room, json.dumps(gone, ensure_ascii=False), notes) if gone else None   # the rest stays in the archive
+        note = f'{START}\n\nYour handover from the context before:\n{notes}' + (f'\n(the history before it: chat_expand {k}, or recall)' if k else '')
+        if kept and kept[0].get('role') == 'user':      # two user messages in a row: some hosts refuse them
+            note += '\n\n' + str(kept.pop(0).get('content') or '')
+        h = [h[0], {'role': 'user', 'content': note}] + kept
+        if k:
+            update(self.room, self.name, archived=(((roles(self.room).get(self.name) or role).get('archived') or [])[-19:] + [k]))
+        context.count(self.model(role), handovers=1)
         self.save(h)
         return h
 
@@ -763,7 +863,7 @@ def _prova():
             assert seen[-1][4]['attempts'] is None                                           # no other host: the limiter's full 10 tries
             assert kw['session_id'] == 'ARCH-open_router' and names >= {'chat_post', 'chat_wait', 'board', 'task'} and not names & {'shell', 'research'}
             assert seen[1][2][0] == msgs[0] and seen[1][2][-1]['role'] == 'tool'          # the same system bytes, the tool's answer carried
-            assert roles(room)['ARCH']['usage'] == {'in': 20, 'out': 6, 'cost': 0.0}, roles(room)['ARCH']['usage']
+            assert roles(room)['ARCH']['usage'] == {'in': 20, 'out': 6, 'cost': 0.0, 'cached': 0}, roles(room)['ARCH']['usage']
             r = Runner(room, 'ARCH', fake)
             before = roles(room)['ARCH']
             r.fail(before, errors.ProviderError('stopped'))                                 # stopped while waiting: nothing happens
@@ -785,9 +885,10 @@ def _prova():
             role = update(room, 'ARCH', route={**r1, 'ctx': 300})                           # a tiny window: the next step renews the context
             box['runner'] = r = Runner(room, 'ARCH', fake)
             script[:] = [{'text': 'task T3 a metà, deciso #4'}, 'stop']
+            room.append('A', '@ARCH come va?')                                           # its turn was over: a message wakes it (I8)
             r.step(role)
             h = json.loads(_history_path(room, 'ARCH').read_text(encoding='utf-8'))
-            assert len(h) == 4 and 'task T3 a metà' in h[1]['content'] and seen[-2][3] is None, h   # the handover is asked without tools
+            assert len(h) >= 3 and '@ARCH come va?' in h[1]['content'] and 'task T3 a metà' in h[1]['content'] and seen[-2][3] is None, h   # the handover is asked without tools
             assert 'handover: task T3' in (room.dir / 'notes' / 'ARCH.md').read_text(encoding='utf-8')
             assert 'task T3 a metà' in (room.dir / 'handoff' / 'ARCH.md').read_text(encoding='utf-8')     # the handover also as a page
             r.fail(roles(room)['ARCH'], errors.ProviderError('payment', 402))                # another host left: it moves there
@@ -862,6 +963,7 @@ def _prova():
             update(room, 'ARCH', state='service', route={**r1, 'ctx': 100000})        # a failure inside fail(): the handover fails too
             script[:] = [errors.ProviderError('context', 400), errors.ProviderError('payment', 402)]
             box['runner'] = r2 = Runner(room, 'ARCH', fake)
+            room.append('A', '@ARCH ancora una cosa')                                    # its turn was over: a message wakes it (I8)
             r2.start()
             for _ in range(100):
                 if roles(room)['ARCH']['state'] == 'stopped':

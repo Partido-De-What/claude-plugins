@@ -172,9 +172,10 @@ sys.stderr.reconfigure(encoding='utf-8')            # sys.exit messages go to st
 PALETTE = ['#1fa855', '#027eb5', '#d9730d', '#8e44ad', '#c0392b', '#16a085', '#b7950b', '#6c5ce7', '#e84393', '#0984e3']
 LOOK_KEYS = {'title': str, 'subtitle': str, 'icon': str, 'accent': str, 'theme': str, 'wallpaper': str, 'lang': str,
              'heartbeat': int, 'lead_pace': int, 'lead_pace_runs': int, 'topic_profile': str, 'lead_pace_start': int, 'lead_warmup': int, 'user_name': str, 'topic': str, 'budget_calls': int, 'closing_gate': int, 'compress': int, 'guard': str,
-             'cache_ttl': str, 'thumbs': int, 'vision': int, 'idlefree': str, 'demo': str, 'rtk': str}
+             'cache_ttl': str, 'thumbs': int, 'vision': int, 'idlefree': str, 'demo': str, 'rtk': str,
+             'spawn_budget': int, 'spawn_context': str}
 CHOICES = {'theme': ('auto', 'light', 'dark'), 'wallpaper': ('dots', 'plain', 'grid'), 'lang': ('en', 'it'), 'guard': ('on', 'off'), 'cache_ttl': ('5m', '1h'), 'idlefree': ('on', 'off'),
-           'demo': ('on', 'off'), 'rtk': ('on', 'off')}
+           'demo': ('on', 'off'), 'rtk': ('on', 'off'), 'spawn_context': ('auto', 'model', 'harness')}
 COLOR = re.compile(r'#[0-9a-fA-F]{6}\Z')
 IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
                '.gif': 'image/gif'}
@@ -3372,6 +3373,9 @@ def cmd_spawn(room, a):
         for p, _, m, until in rows:
             print(f"{p:<16} {m:<44} until {time.strftime('%Y-%m-%d %H:%M', time.localtime(until))}")
         return print(say('chat.say.cmd_spawn.blocks_none') if not rows else say('chat.say.cmd_spawn.blocks_how'))
+    if a.pairs[:1] == ['context']:                    # exp-context: spawn context, the paper's measures per model and the mode each one is in
+        from spawn import context
+        return print('\n'.join(context.report()))
     if a.pairs[:1] == ['caps']:                       # spawn caps [HOST N | HOST default]: requests in flight at once on one host (Q1)
         from spawn import limiter as lim
         if len(a.pairs) == 3:
@@ -7252,7 +7256,7 @@ def _main():
     if a.command == 'doctor':                            # no room needed: it checks the installation
         import doctor
         sys.exit(doctor.main(a.room, source=a.compare))
-    if a.command == 'spawn' and not a.room and a.pairs[:1] in (['caps'], ['blocks'], ['consult'], ['council']):
+    if a.command == 'spawn' and not a.room and a.pairs[:1] in (['caps'], ['blocks'], ['consult'], ['council'], ['context']):
         return cmd_spawn(None, a)                        # I11: the host caps, the blocks and a question to the models never touch a room
     if a.command == 'heavy' and not a.room:              # the machine is one for every room: its queue needs no room
         return cmd_heavy(None, a)
