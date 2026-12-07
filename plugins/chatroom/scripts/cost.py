@@ -204,8 +204,7 @@ def compactions(ev):
                 after.add(x[1])
             exp += x[0] == 'expand'
         if post and e[1]:
-            rows.append((e[1], post, e[1] / post, e[3] / 1000, len(after & before), len(after), exp))
-        before = set()
+            rows.append((e[1], post, e[1] / post, e[3] / 1000, len(after & before), len(after), exp))   # before: every file read until this compaction
     return rows
 
 

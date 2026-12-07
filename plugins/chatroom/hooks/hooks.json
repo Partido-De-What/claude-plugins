@@ -128,7 +128,7 @@
           {
             "type": "command",
             "timeout": 10,
-            "command": "in=$(cat); case \"$in\" in *thumbs*) ;; *) [ ${#in} -le 32000 ] && exit 0;; esac; py=$(command -v python || command -v python3) && printf '%s' \"$in\" | \"$py\" -S -E \"${CLAUDE_PLUGIN_ROOT}/scripts/squeeze.py\""
+            "command": "in=$(cat); case \"$in\" in *thumbs*) ;; *) [ ${#in} -le 16000 ] && exit 0;; esac; py=$(command -v python || command -v python3) && printf '%s' \"$in\" | \"$py\" -S -E \"${CLAUDE_PLUGIN_ROOT}/scripts/squeeze.py\""
           }
         ]
       }

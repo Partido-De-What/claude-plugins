@@ -3526,7 +3526,7 @@ def cmd_expand(room, a):
     print(compress.expand(room, k))
 
 
-INFO_CHECKS = ('gaps:', 'coverage:', 'cost:compactions:', 'cost:protocol:', 'changed:', 'idlefree:', 'procs:')   # a fact, not a fault: in the relay's digest and in recap, no wake
+INFO_CHECKS = ('gaps:', 'coverage:', 'cost:compactions:', 'cost:protocol:', 'changed:', 'idlefree:', 'procs:', 'dead:')   # a fact, not a fault: in the relay's digest and in recap, no wake
 # a proof that shows the check against the existing code: a file:line and what was looked at (7, rule T7 of the agent prompt)
 GROUND_LINE = r'\b[\w./-]+\.\w+:\d+'           # a first proof is not held when it names a file:line ...
 GROUND_LOOK = r'\b(?:callers?|chiamant\w*|signatures?|firm[ae]|grep|rg|usages?|usi|existing code|codice (?:che )?esist\w*)\b'   # ... and says what was looked at
@@ -3898,7 +3898,7 @@ def failures(room, now=None):
         cmd = f'python "{str(chat_for_agents()).replace(chr(92), "/")}" rotate {k} --room "{str(Path(room.dir).resolve()).replace(chr(92), "/")}" --as {lead}'   # slashes, as the other commands the room prints
         mine = [t['id'] for t in board['tasks'] if t['owner'] == k and t['state'] == 'taken']
         top = 350_000 if room.long_cache(k) else CTX_ROTATE
-        if ctx and DEAD_ROTATE <= ctx < top and not mine:    # exp-context I3: after its cache died a resume writes the whole context again
+        if ctx and DEAD_ROTATE <= ctx < top and not mine and not is_shut(room, items) and not winding(room, items):    # exp-context I3: after its cache died a resume writes the whole context again
             f = agent_file(aid)
             try:
                 mt = f.stat().st_mtime if f else 0
@@ -3906,7 +3906,8 @@ def failures(room, now=None):
                 mt = 0
             idle = time.time() - mt if mt else 0
             if idle >= (3600 if room.long_cache(k) else 300):
-                out.append((f'ctx:{k}:dead:{int(mt)}', say('chat.check.rotate_dead', k=k, ctx=ctx // 1000, minutes=int(idle // 60), cmd=cmd)))
+                out.append((f'dead:{k}', say('chat.check.rotate_dead', k=k, ctx=ctx // 1000, minutes=int(idle // 60),
+                                                cmd=cmd + (' --now' if state_fresh(room, k) else ''))))     # once per agent, a fact for the digest: no wake
         fresh = room.dir / 'notes' / f'{k}.fresh.txt'
         if fresh.exists():                            # exp-context B2: the agent itself asked for a fresh context (notebook --fresh)
             out.append((f'fresh:{k}:{int(fresh.stat().st_mtime)}', say('chat.check.fresh_asked', k=k, at=time.strftime('%H:%M', time.localtime(fresh.stat().st_mtime)), cmd=cmd)))
@@ -4053,7 +4054,8 @@ MCP_TOOLS = [
          'for': {'type': 'string', 'description': 'hold: a participant to reserve the next GPU turn for (or another room, for a window)'},
          'json': {'description': 'propose-idea, direction, verdict: the object'}}}},
     {'name': 'notebook', 'description': 'Your own notes, which survive a compacted context: with text adds a line (rule=true: a rule kept word for word and shown first; state=true: where you are now, as goal | done | doing | files | next, replacing the previous state), without reads them; read it first after a compaction.',
-     'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string'}, 'rule': {'type': 'boolean'}, 'state': {'type': 'boolean'}}}},
+     'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string'}, 'rule': {'type': 'boolean'}, 'state': {'type': 'boolean'},
+                                                      'fresh': {'type': 'boolean', 'description': 'ask the lead for a fresh context, after your state is written'}}}},
     {'name': 'check', 'description': 'What is going wrong in the room: tasks closed without proof or with gaps, one file in two '
                                      'statuses, tags left unanswered, a status repeated or stalled, a vote flipped without evidence, '
                                      'an agent over its call budget.', 'inputSchema': {'type': 'object', 'properties': {}}},
@@ -4199,7 +4201,7 @@ def mcp_call(room, name, tool, args, cancel=None, wait_cap=None):
                 cmd_research(room, ns)
             elif tool == 'notebook':
                 ns.pairs = [str(args['text'])] if args.get('text') else []
-                ns.rule, ns.state = bool(args.get('rule')), bool(args.get('state'))
+                ns.rule, ns.state, ns.fresh = bool(args.get('rule')), bool(args.get('state')), bool(args.get('fresh'))
                 cmd_notebook(room, ns)
             elif tool == 'check':
                 cmd_check(room, ns)
@@ -5636,7 +5638,7 @@ def cmd_chapter(room, a):
         lib = context.librarian_route()
         if not lib:
             sys.exit(say('chat.err.chapter.no_model'))
-        body = '\n'.join(f"#{m['n']} {m['from']}: {m.get('text', '')}" for m in msgs)
+        body = '\n'.join(f"#{m['n']} {m['from']}: {m.get('text', '')}" for m in msgs)[:120_000]    # a tail of the stretch past this stays out
         got = complete(lib['adapter'], lib['model_id'], [
             {'role': 'system', 'content': 'Summarize this stretch of a chat room for its participants, in its own language: the decisions with their #n, '
                                           'who does what, the open points, the numbers that matter. At most 250 words, no preamble.'},
@@ -5644,8 +5646,8 @@ def cmd_chapter(room, a):
         summary = (got.get('text') or '').strip()
     if not summary:
         sys.exit(say('chat.err.chapter.usage'))
-    users = room.user_names()
-    authors = sorted({m['from'] for m in msgs if m['from'] not in users and m['from'] != a.name})
+    agents = set(room.roster())                       # who can answer with the command: the room's agents still there (not spawn roles, not those who left)
+    authors = sorted({m['from'] for m in msgs if m['from'] in agents and m['from'] != a.name})
     box = []
 
     def add():
@@ -5659,7 +5661,9 @@ def cmd_chapter(room, a):
     room.locked(add)
     c = box[0]
     if authors:
-        n = room.append(a.name, say('chat.say.chapter.proposed', id=c['id'], a=lo, b=hi, summary=summary,
+        cmd = f'python "{str(chat_for_agents()).replace(chr(92), "/")}" chapter'
+        where = f'--room "{str(Path(room.dir).resolve()).replace(chr(92), "/")}"'
+        n = room.append(a.name, say('chat.say.chapter.proposed', id=c['id'], a=lo, b=hi, summary=summary, cmd=cmd, where=where,
                                     tags=' '.join(f'@{x}' for x in authors)))
         return print(say('chat.say.chapter.made', id=c['id'], n=n))
     print(say('chat.say.chapter.state', id=c['id'], state='frozen'))
@@ -5668,24 +5672,19 @@ def cmd_chapter(room, a):
 def lead_draft(room):
     """exp-context C2: when the lead's context is heavy and its LEAD.md is missing or older than two hours, ROOM/LEAD.draft.md is
     rebuilt from the recap (at most every 15 minutes), for the lead to correct: it cannot know the user's words. Returns its path or None"""
-    import contextlib
-    import io
     real, draft = room.dir / 'LEAD.md', room.dir / 'LEAD.draft.md'
     try:
         if real.exists() and time.time() - real.stat().st_mtime < 7200:
             return None
         if draft.exists() and time.time() - draft.stat().st_mtime < 900:
             return draft
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            cmd_recap(room, None)
-        draft.write_text(say('chat.say.lead_draft.head', at=time.strftime('%d/%m %H:%M')) + '\n' + buf.getvalue(), encoding='utf-8')
+        draft.write_text(say('chat.say.lead_draft.head', at=time.strftime('%d/%m %H:%M')) + '\n' + '\n'.join(recap_lines(room)) + '\n', encoding='utf-8')
         return draft
     except Exception:                                 # a draft is a help, never a fault of the check
         return None
 
 
-def cmd_recap(room, a):
+def recap_lines(room):
     """chat.py recap: the room in about fifteen lines, rebuilt from its files, for a lead whose context was compacted or
     grew heavy: the goal, the plan and its votes, the board, each participant's state, what waits for the lead, the
     research. Reading this instead of the chat keeps the lead's context small (a state rebuilt at each wake, not piled up)"""
@@ -5728,12 +5727,17 @@ def cmd_recap(room, a):
     if (room.dir / 'research' / 'state.json').is_file():
         import research
         out.append('research: ' + research.status(room).splitlines()[0][:300])
-    print('\n'.join(out))
+    return out
 
 
 CLAIM = re.compile(r'\d+(?:[.,]\d+)*\s?%|\d+(?:[.,]\d+)*\s?(?:x|k|M|GB|MB|ms|s|min|tok(?:ens)?)\b|"[^"\n]{4,80}"|“[^”\n]{4,80}”|\b\d[\d.,/]{2,}\b')
 
 
+
+
+def cmd_recap(room, a):
+    """chat.py recap: the room in about fifteen lines (recap_lines)"""
+    print('\n'.join(recap_lines(room)))
 def claims_of(text):
     """the checkable claims of a text to publish: numbers with their units or percentages, ratios, quoted phrases"""
     return list(dict.fromkeys(m.group(0).strip() for m in CLAIM.finditer(text)))

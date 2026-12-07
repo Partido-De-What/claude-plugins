@@ -15,7 +15,8 @@ W_READ, W_W1, W_OUT = 0.1, 2, 5
 
 
 def transcripts():
-    root = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'projects'
+    import layers
+    root = layers.claude_dir() / 'projects'
     for f in root.glob('*/*/subagents/agent-*.jsonl'):
         if f.stat().st_size > 200_000 and b'"compact_boundary"' in f.read_bytes():
             yield f

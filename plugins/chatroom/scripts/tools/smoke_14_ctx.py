@@ -160,14 +160,16 @@ if section('driven'):
             got['usage'] = {}                             # no declared count: the runner's own estimate decides
             return got
         r.complete = fake
+        s0 = dict(context.stats().get('m') or {})
         r.step(runner.roles(room)['ARCH'])
         after = json.loads(runner._history_path(room, 'ARCH').read_text(encoding='utf-8'))
-        s = context.stats().get('m') or {}
+        s1 = context.stats().get('m') or {}
+        s = {k: (v - s0.get(k, 0) if isinstance(v, (int, float)) else v) for k, v in s1.items()}
         ok('driven the model sees context_collapse when its gate lets it', seen and 'context_collapse' in seen[0], seen)
         ok('driven its collapse shrinks the history and its answer is tagged with the usage', len(after) < len(h)
            and after[-1]['content'].startswith('[e') and '[context:' in after[-1]['content'] and 'compressed e2..e6' in after[-1]['content'], after[-1])
-        ok('driven the collapse is counted for the gate (roles, collapses, factor, first use)', s.get('roles') == 1 and s.get('collapses') == 1
-           and s.get('roles_collapsing') == 1 and s.get('factor') and s.get('first_use'), s)
+        ok('driven the collapse is counted for the gate (roles, collapses, factor, first use, one recent entry)', s.get('roles') == 1 and s.get('collapses') == 1
+           and s.get('roles_collapsing') == 1 and s.get('factor') and s.get('first_use') and len(s1.get('recent') or []) == len(s0.get('recent') or []) + 1, s)
         ok('driven the archive id is on the role, so recall is offered', runner.roles(room)['ARCH'].get('archived'), runner.roles(room)['ARCH'])
         room.edit_config(lambda c: c.update(spawn_context='harness'))
         seen.clear()
@@ -179,10 +181,19 @@ if section('driven'):
 if section('gate'):
     def gate():
         ok('gate a model with no counts tries its own management', context.mode('new', {}) == 'model')
-        context.count('opus-like', roles=10, roles_collapsing=1)
+        for i in range(10):                               # roles that met the warning: 1 of 10 collapsed, then 4 of 10
+            context.record('opus-like', i == 0)
+            context.record('gpt-like', i < 4)
         context.count('gpt-like', roles=10, roles_collapsing=4, collapses=7, factor=3.7, first_use=0.82)
-        ok('gate a model that collapsed in 1 of 10 roles goes back to the harness', context.mode('opus-like', {}) == 'harness')
+        context.count('short-roles', roles=10)
+        ok('gate a model that collapsed in 1 of 10 pressed roles goes back to the harness', context.mode('opus-like', {}) == 'harness')
         ok('gate a model that collapsed in 4 of 10 keeps its own management', context.mode('gpt-like', {}) == 'model')
+        ok('gate roles that never met the pressure do not count against a model', context.mode('short-roles', {}) == 'model')
+        st = context.stats()
+        st['opus-like']['recent'] = [[r[0] - 8 * 86400, r[1]] for r in st['opus-like']['recent']]
+        context.stats_path().write_text(json.dumps(st), encoding='utf-8')
+        context._CACHE['t'] = 0.0
+        ok('gate counts older than a week age out: the model tries again', context.mode('opus-like', {}) == 'model')
         ok('gate config spawn_context forces it', context.mode('gpt-like', {'spawn_context': 'harness'}) == 'harness')
         rows = context.report()
         ok('gate spawn context prints the paper\'s measures per model', any('gpt-like' in r and '3.7x' in r and '82%' in r for r in rows), rows)
@@ -227,13 +238,103 @@ if section('handover'):
 if section('recall'):
     def recall():
         room, route = world('recall')
+        big = {**route, 'adapter': 'gemini', 'model_id': 'g/big', 'ctx': 1_000_000}
+        catalog.save({'updated': 1, 'providers': {}, 'models': [{'canonical': 'm', 'name': 'M', 'routes': [route], 'aa': 40.0, 'strengths': []},
+                                                                {'canonical': 'g', 'name': 'G', 'routes': [big], 'aa': 40.0, 'strengths': []}]})
         k = compress.keep(room, '[e7] the build failed on line 42 of parser.py', 'summary')
         seen = []
         got = context.recall(room, runner.roles(room)['ARCH'], {'question': 'where did the build fail?', 'ids': k},
                              complete=lambda p, m, msgs, **kw: seen.append(msgs) or reply('line 42 of parser.py, [e7]'))
         ok('recall the librarian reads the archive and answers with the tags', 'line 42' in got and 'parser.py' in seen[0][1]['content'], (got, seen))
+        ok('recall the librarian is the large window, not the role\'s own host', seen and 'gemini' in got, got)
         ok('recall without ids says how to ask', 'give a question' in context.recall(room, {}, {'question': 'x'}))
+        catalog.save({'updated': 1, 'providers': {}, 'models': [{'canonical': 'm', 'name': 'M', 'routes': [route], 'aa': 40.0, 'strengths': []}]})
+        ok('recall with no large window free it says so instead of failing on the role\'s host', 'no free model' in context.recall(room, runner.roles(room)['ARCH'], {'question': 'q', 'ids': k}, complete=lambda *a, **kw: 1 / 0))
     attempt('recall the check ran', recall)
+
+# ------------------------------------------------------------------ review: one check per finding of REVISIONE-FABLE.md
+if section('review'):
+    def review():
+        # 3: a collapse summary rides along through the address pass
+        h = [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': 'start'}]
+        for i in range(4):
+            h.append({'role': 'assistant', 'content': None, 'tool_calls': [call('chat_read', {}, i)]})
+            body = '\n'.join(f'--- #{10 * i + k} 10:0{k}:00+0100 A:\n' + 'parola ' * 60 for k in range(3))
+            h.append({'role': 'tool', 'tool_call_id': f'c{i}', 'content': body})
+        h[3]['content'] += '\n[e3..e5 compressed: SUMMARY-KEEP-ME (originals: chat_expand 0123456789ab)]'
+        new, _ = context.address(h)
+        ok('review 3 the address pass keeps a collapse summary word for word', 'SUMMARY-KEEP-ME' in new[3]['content'] and '0123456789ab' in new[3]['content'], new[3]['content'][-160:])
+        # 5: a history with one turn is never touched
+        one = h[:4]
+        ok('review 5 with fewer than two turns nothing is shortened', context.address(one)[1] == 0)
+        # 6: a notebook write is not a newer read
+        nb = [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': 'start'},
+              {'role': 'assistant', 'content': None, 'tool_calls': [call('notebook', {}, 1)]}, {'role': 'tool', 'tool_call_id': 'c1', 'content': 'my notes ' * 50},
+              {'role': 'assistant', 'content': None, 'tool_calls': [call('notebook', {'text': 'x'}, 2)]}, {'role': 'tool', 'tool_call_id': 'c2', 'content': 'noted'}]
+        nb += [{'role': 'assistant', 'content': 'a'}, {'role': 'user', 'content': 'b'}, {'role': 'assistant', 'content': 'c'}, {'role': 'user', 'content': 'd'}]
+        ok('review 6 a notebook read is not replaced by a later write', context.address(nb)[0][3]['content'].startswith('my notes'))
+        # 22: the lead's message stays, the room's notices stay
+        lead = [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': 'start'},
+                {'role': 'assistant', 'content': None, 'tool_calls': [call('chat_read', {}, 1)]},
+                {'role': 'tool', 'tool_call_id': 'c1', 'content': '--- #4 10:00:00+0100 LEAD:\n' + 'ordine importante ' * 15 + '\n--- #5 10:01:00+0100 A:\n' + 'chiacchiera ' * 40 + '\n*** MESSAGE OF THE LEAD: answer first ***'}]
+        lead += [{'role': 'assistant', 'content': 'a'}, {'role': 'user', 'content': 'b'}, {'role': 'assistant', 'content': 'c'}, {'role': 'user', 'content': 'd'}]
+        got = context.address(lead, {'LEAD', 'USER'})[0][3]['content']
+        ok('review 22 the lead keeps its words and the notices stay', got.count('ordine importante') >= 10 and '*** MESSAGE OF THE LEAD' in got, got)
+        # 2: a text-only turn with a task taken gets one nudge, then waits with no request
+        room, _ = world('nudge')
+        chat.Board(room).add('LEAD', 'parse the logs') if hasattr(chat.Board(room), 'add') else None
+        b = chat.Board(room)
+        try:
+            b.change(lambda bd: bd['tasks'].append({'id': 'T1', 'title': 'x', 'owner': 'ARCH', 'state': 'taken', 'ts': time.time(), 'files': []}) or 'ok')
+        except Exception:
+            pass
+        asked = []
+        r = runner.Runner(room, 'ARCH', complete=lambda *a, **k: asked.append(1) or reply('now I read the file'))
+        runner._write(runner._history_path(room, 'ARCH'), [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': 'start'}, {'role': 'assistant', 'content': 'now I read'}])
+        holds = any(t.get('owner') == 'ARCH' and t.get('state') == 'taken' for t in chat.Board(room).load()['tasks'])
+        for _ in range(3):
+            r.step(runner.roles(room)['ARCH'])
+        ok('review 2 a role that holds a task gets one nudge, then waits for free', holds and asked == [1], (holds, asked))
+        # 7: a chat_wait the model calls itself costs no request while nothing comes
+        room, _ = world('selfwait')
+        calls_ = []
+
+        def fake(provider, model, msgs, tools=None, **kw):
+            calls_.append(1)
+            return reply(calls=[call('chat_wait', {'timeout': 540}, len(calls_))]) if len(calls_) == 1 else reply('done')
+        r = runner.Runner(room, 'ARCH', complete=fake)
+        threading.Timer(1.5, lambda: room.append('A', '@ARCH here it is')).start()
+        r.step(runner.roles(room)['ARCH'])
+        h2 = json.loads(runner._history_path(room, 'ARCH').read_text(encoding='utf-8'))
+        ok('review 7 the harness waits for the message inside the tool call: one request, the message as the answer', calls_ == [1] and 'here it is' in h2[-1]['content'], (calls_, h2[-1]))
+        # 14: two collapses in one turn count the role once and keep both archive ids
+        room, _ = world('twice', ctx=16000)
+        rr = runner.Runner(room, 'ARCH', complete=None)
+        hh = [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': '[e1] start'}]
+        for i in range(2, 12):
+            hh.append({'role': 'assistant', 'content': None, 'tool_calls': [call('chat_read', {}, i)]})
+            hh.append({'role': 'tool', 'tool_call_id': f'c{i}', 'content': f'[e{i}] ' + ' '.join(f'w{j}' for j in range(140))})
+        hh.append({'role': 'assistant', 'content': None, 'tool_calls': [call('context_collapse', {}, 90), call('context_collapse', {}, 91)]})
+        before = dict(context.stats().get('m') or {})
+        role = runner.roles(room)['ARCH']
+        small = runner.tokens(hh) // 2                    # a budget the history fills twice over: both collapses are over 50%
+        hh, _ = rr.collapse(role, hh, {'from': 'e2', 'to': 'e4', 'summary': 'first'}, small, 'm')
+        role = runner.roles(room)['ARCH']
+        hh, _ = rr.collapse(role, hh, {'from': 'e6', 'to': 'e8', 'summary': 'second'}, small, 'm')
+        after = context.stats().get('m') or {}
+        ok('review 14 two collapses: the role counted once, both archive ids kept', after.get('roles_collapsing', 0) - before.get('roles_collapsing', 0) == 1
+           and len(runner.roles(room)['ARCH'].get('archived') or []) == 2, (after, runner.roles(room)['ARCH'].get('archived')))
+        # 12: an archived range reopened whole is cut to a fifth of the budget
+        # 19: chapter authors are the room's agents still there
+        room, _ = world('authors')
+        chat.write_atomic(room.dir / 'roster.json', json.dumps({'A': 'abcdef0123456789'}))
+        for who, text in (('A', 'one'), ('ARCH', 'two'), ('GONE', 'three')):
+            room.append(who, text)
+        p = subprocess.run([sys.executable, '-X', 'utf8', str(HERE / 'chat.py'), 'chapter', 'make', '1', '3', 'summary', '--room', str(room.dir), '--as', 'LEAD'],
+                           capture_output=True, text=True, timeout=120)
+        c = chat.chapters(room)[0]
+        ok('review 19 a spawn role and an agent that left are not asked; the command comes with its path', c['authors'] == ['A'] and 'chat.py' in room.messages()[-1]['text'], (c, p.stderr[-200:]))
+    attempt('review the check ran', review)
 
 # ------------------------------------------------------------------ checks (I3, B2, C2)
 if section('checks'):
@@ -247,7 +348,7 @@ if section('checks'):
         old = time.time() - 7200
         os.utime(t, (old, old))
         keys_ = [k for k, _ in chat.failures(room)]
-        ok('checks an agent idle past its cache with 100k of context is rotated, not resumed', any(k.startswith('ctx:ARCH:dead:') for k in keys_), keys_)
+        ok('checks an agent idle past its cache with 100k of context is rotated, not resumed', 'dead:ARCH' in keys_, keys_)
         st = room.dir / 'notes' / 'ARCH.state.md'
         st.parent.mkdir(exist_ok=True)
         st.write_text('goal: x', encoding='utf-8')
@@ -265,6 +366,7 @@ if section('checks'):
 if section('chapter'):
     def chapter():
         room, _ = world('chapter')
+        chat.write_atomic(room.dir / 'roster.json', json.dumps({'A': 'abcdef0123456789', 'ARCH': 'bcdef0123456789a'}))
         for who, text in (('A', 'I take the parser'), ('ARCH', 'I take the tests'), ('A', 'decided: parser first')):
             room.append(who, text)
         run = lambda *w, who='LEAD': subprocess.run([sys.executable, '-X', 'utf8', str(HERE / 'chat.py'), 'chapter', *w, '--room', str(room.dir), '--as', who],

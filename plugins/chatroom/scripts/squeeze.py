@@ -32,10 +32,13 @@ def _fit(lines, budget, reverse=False):
     return out[::-1] if reverse else out
 
 
-def short(text, saved):
-    """at most LIMIT characters: the tail whole, the head, then the lines that look like errors; never the end cut"""
-    if len(text) <= LIMIT:
+def short(text, saved, limit=LIMIT):
+    """at most about limit characters: the tail whole, the head, then the lines that look like errors; never the end cut"""
+    if len(text) <= limit:
         return text
+    if limit < LIMIT:                                 # one of several long texts of an answer: head and tail in its share
+        note = f'\n[... {len(text) - limit} characters cut; the whole answer: {saved} (Read it with offset and limit) ...]\n'
+        return text[:limit // 3] + note + text[-(2 * limit) // 3:]
     raw = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')                            # \r: progress bars
     cap = max(LINE_C, (TAIL_C - 200) // len(raw))     # one huge line (a JSON answer) may fill the tail alone
     lines = [_clip(l, cap) for l in raw]
@@ -115,11 +118,14 @@ def shrink_other(ev, aid, out):
     saved = d / f"{aid[:12]}-{time.strftime('%H%M%S')}-{os.getpid()}.txt"
     saved.write_text('\n\n'.join(strings), encoding='utf-8')
 
-    def cut(x):
+    longs = sum(1 for x in strings if len(x) > LINE_C) or 1
+    each = max(LINE_C, LIMIT // longs)               # the budget shared among the long texts: several blocks of 10-15k are cut too
+
+    def cut(x, key=''):
         if isinstance(x, str):
-            return short(x, saved.as_posix()) if len(x) > LINE_C else x
+            return x if key in ('blob', 'data') or len(x) <= each else short(x, saved.as_posix(), each)
         if isinstance(x, dict):
-            return x if x.get('type') == 'image' else {k: cut(v) for k, v in x.items()}
+            return x if x.get('type') == 'image' else {k: cut(v, k) for k, v in x.items()}
         if isinstance(x, list):
             return [cut(v) for v in x]
         return x

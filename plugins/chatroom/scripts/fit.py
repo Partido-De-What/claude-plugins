@@ -29,7 +29,7 @@ def room_of(aid):
     return None
 
 
-READ_STREAK = 15          # reads in a row without a change or a message: the agent is told to conclude (idea 3, Qwen)
+READ_STREAK = 15          # reads in a row without a change or a message: the agent is told to note what it found and go on (idea 3, Qwen)
 
 
 def streak(aid, tool):
