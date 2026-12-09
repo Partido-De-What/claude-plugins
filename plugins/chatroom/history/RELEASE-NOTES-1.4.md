@@ -64,6 +64,17 @@ frozen: recap, rotate and an agent that comes back from a compaction read the ch
 - The shell trimming could leave more than its own limit, and its self-test failed.
 - Idle spawn roles called their model about 160 times a day.
 
+## 1.4.1
+
+Fixes from refreshing the spawn catalog before a council.
+
+- **xKiro's tiers.** xKiro now marks each model free, paid or premium. The catalog counted every model it lists as free
+  while the daily quota was open, so Claude, GPT and Grok looked free there and answered 403. Only the free tier counts now.
+- **Model lists read at once.** `spawn refresh` read the hosts one after the other, and a host that was down held the
+  others for five minutes of retries. The lists are read in parallel and a list is tried twice: 331 seconds became 11.
+- **`spawn refresh` without a room.** Like consult and council, it touches no room.
+- **LLM7 is not free any more.** Its list prices every model per token.
+
 ## What I did not do
 
 - The comparison of the four context strategies on one spawn role is still open: the free hosts ran out of daily quota
