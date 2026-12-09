@@ -29,6 +29,7 @@ from spawn.providers import catalog
 ATTRIBUTION = {'HTTP-Referer': 'https://github.com/ArtyomITA/claude-plugins', 'X-OpenRouter-Title': 'Chatroom (ArtyomITA)'}
 CONNECT, READ = 10.0, 180.0
 READ_THINK = 900.0         # Q10: seconds without a byte for a model that reasons (effort medium or more) or a host that answers whole: a role was cut at 180 s while it thought
+LIST_ATTEMPTS = 2          # a model list is tried twice, not ten times: a host down (xKiro 521, 9/12) cost 5 minutes of a refresh
 EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 VOCAB = {'all': {e: e for e in EFFORTS},
          'lmh': {'minimal': 'low', 'low': 'low', 'medium': 'medium', 'high': 'high', 'xhigh': 'high', 'max': 'high'},
@@ -663,9 +664,9 @@ def list_models(provider, key=None, client=None, extra=None):
             raise errors.classify(r.status_code, r.text, r.headers)
         return r.json()
     from spawn.limiter import LIMITER                 # the model list counts against the same free limits
-    payload = LIMITER.run(provider, key or '', '', get)
+    payload = LIMITER.run(provider, key or '', '', get, attempts=LIST_ATTEMPTS)
     if shape == 'gemini':
-        return _gemini_models(payload, lambda token: LIMITER.run(provider, key or '', '', lambda: get(token)))
+        return _gemini_models(payload, lambda token: LIMITER.run(provider, key or '', '', lambda: get(token), attempts=LIST_ATTEMPTS))
     rows = payload.get('data') if isinstance(payload, dict) else payload
     if isinstance(payload, dict) and rows is None and isinstance(payload.get('result'), list):
         rows = payload['result']                    # Cloudflare's own envelope, when the OpenRouter format is not honoured
@@ -681,12 +682,14 @@ def list_models(provider, key=None, client=None, extra=None):
         spec = catalog.get(provider)
         # H6: free is a pair (host, model), and says on what it rests: the provider's own flag, a price of 0 both ways, the
         # host's free-model ids, a quota that is open, or only "the host's free plan covers its catalog" ('host', the weakest)
-        basis = ('flag' if str(m['id']).endswith(':free') or m.get('free') or m.get('is_free') else
+        tier = str(m.get('access_tier') or '').lower()      # xKiro: free, paid, premium per model; only free is free, whatever the quota says
+        basis = ('flag' if str(m['id']).endswith(':free') or m.get('free') or m.get('is_free') or tier == 'free' else
+                 None if tier else
                  'price' if (pin == 0 and pout == 0) or (spec.get('free_max_out') is not None and pout is not None
                                                           and pout * 1e6 <= spec['free_max_out']) else
                  'ids' if spec.get('free_ids') and re.search(spec['free_ids'], str(m['id']), re.IGNORECASE) else
                  'host' if spec.get('all_free') else None)
-        if basis is None and pin is None and pout is None and not spec.get('free_ids') and spec.get('quota_usage') and key:
+        if basis is None and not tier and pin is None and pout is None and not spec.get('free_ids') and spec.get('quota_usage') and key:
             quota = free_quota(provider, key, extra, client) if quota is None else quota     # a list with no prices: the quota says
             basis = 'quota' if quota else None
         free = basis is not None
@@ -820,6 +823,11 @@ def _prova():
                      'benchmarks': {'artificial_analysis': {'intelligence_index': 61.2}}}, ms[0]
     assert ms[1]['free'] is False and ms[1]['tools'] is False and abs(ms[1]['price_out'] - 8.0) < 1e-9
     assert all(m['free'] for m in list_models('groq', key='k', client=client))       # a free tier without prices: every model free
+    xk = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, json=(
+        {'data': [{'id': 'q/max:free', 'access_tier': 'free'}, {'id': 'c/command-a', 'access_tier': 'free'}, {'id': 'm/kimi-k3', 'access_tier': 'premium'},
+                  {'id': 'd/flash', 'access_tier': 'paid'}, {'id': 'o/old'}]} if req.url.path.endswith('/models') else {'limit_per_day': 100, 'used': 0}))))
+    assert {m['id']: m['free_basis'] for m in list_models('xkiro', key='xk', client=xk)} == {
+        'q/max:free': 'flag', 'c/command-a': 'flag', 'm/kimi-k3': None, 'd/flash': None, 'o/old': 'quota'}   # a declared tier wins over the open quota
     gm = list_models('gemini', key='gk', client=client)
     assert [m['id'] for m in gm] == ['gemini-3-flash', 'gemma-4-31b-it'] and gm[0]['ctx'] == 1048576 and gm[0]['tools'] is True
     assert gm[0]['reasoning'] is True and gm[1]['tools'] is None and all(m['free'] for m in gm)

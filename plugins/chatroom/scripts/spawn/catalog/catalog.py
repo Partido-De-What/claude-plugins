@@ -189,22 +189,39 @@ def refresh(cat, provider_ids, list_models, now=None, force=False, progress=None
     from spawn.providers import catalog as providers
     for m in models.values():                              # H5: a host that is not free any more loses the routes an older catalog kept
         m['routes'] = [r for r in m['routes'] if not providers.not_free(r['adapter'])]
+    due = []
     for pid in provider_ids:
         st = cat['providers'].get(pid) or {}
         if not force and st.get('ok') and now - st.get('at', 0) < MAX_AGE:
             say(f'  {pid}: up to date ({st.get("count", 0)} models)')
-            continue
-        say(f'  {pid}: reading the model list...')
+        else:
+            due.append(pid)
+
+    def read(pid):
         t0 = time.time()
         try:
-            listed = list_models(pid)
+            got = list_models(pid)
         except Exception as exc:                           # un provider giù non ferma gli altri
-            cat['providers'][pid] = {**st, 'at': now, 'ok': False, 'error': f'{type(exc).__name__}: {str(exc)[:160]}'}
-            say(f'  {pid}: failed, {cat["providers"][pid]["error"]}')
+            got = exc
+        return pid, got, int((time.time() - t0) * 1000)
+
+    got = {}
+    if due:                                                # every list at once: a slow host (xKiro's retries, 5 min) no longer holds the others
+        say(f'  reading {len(due)} model lists at once: {", ".join(due)}')
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=len(due)) as pool:
+            for fut in as_completed([pool.submit(read, p) for p in due]):
+                pid, listed, ms = fut.result()
+                got[pid] = (listed, ms)
+                say(f'  {pid}: failed, {type(listed).__name__}: {str(listed)[:160]}' if isinstance(listed, Exception) else
+                    f'  {pid}: {len(listed)} models, {sum(x.get("free") is True for x in listed)} free, {ms / 1000:.1f} s')
+    for pid in due:                                        # the catalog changes in the providers' order, whatever came first
+        st = cat['providers'].get(pid) or {}
+        listed, ms = got[pid]
+        if isinstance(listed, Exception):
+            cat['providers'][pid] = {**st, 'at': now, 'ok': False, 'error': f'{type(listed).__name__}: {str(listed)[:160]}'}
             continue
-        ms = int((time.time() - t0) * 1000)
         cat['providers'][pid] = {'at': now, 'ok': True, 'ms': ms, 'count': len(listed)}
-        say(f'  {pid}: {len(listed)} models, {sum(x.get("free") is True for x in listed)} free, {ms / 1000:.1f} s')
         for m in models.values():
             m['routes'] = [r for r in m['routes'] if r['adapter'] != pid]
         for item in listed:

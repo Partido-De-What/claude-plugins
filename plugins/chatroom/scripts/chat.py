@@ -3477,7 +3477,7 @@ def cmd_spawn(room, a):
     if a.pairs[:1] == ['refresh']:                    # D8: spawn refresh: the catalog from the terminal, one line per provider as it goes
         from spawn.catalog import catalog
         t0 = time.time()
-        cat = catalog.update(room.dir, force=True, progress=lambda line: print(line, flush=True))
+        cat = catalog.update(room.dir if room else None, force=True, progress=lambda line: print(line, flush=True))   # no room: no studies to read
         print(say('spawn.refresh.done', n=len(cat['models']), s=f'{time.time() - t0:.0f}'))
         fresh = catalog.paid_new(cat)
         if fresh:                                     # D9: out today, only paid: said, never offered as a route
@@ -7372,7 +7372,7 @@ def _main():
     if a.command == 'doctor':                            # no room needed: it checks the installation
         import doctor
         sys.exit(doctor.main(a.room, source=a.compare))
-    if a.command == 'spawn' and not a.room and a.pairs[:1] in (['caps'], ['blocks'], ['consult'], ['council'], ['context']):
+    if a.command == 'spawn' and not a.room and a.pairs[:1] in (['caps'], ['blocks'], ['consult'], ['council'], ['context'], ['refresh']):
         return cmd_spawn(None, a)                        # I11: the host caps, the blocks and a question to the models never touch a room
     if a.command == 'heavy' and not a.room:              # the machine is one for every room: its queue needs no room
         return cmd_heavy(None, a)

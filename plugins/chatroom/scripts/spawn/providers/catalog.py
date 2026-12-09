@@ -80,7 +80,9 @@ FREE = {
     'xkiro': {'name': 'xKiro', 'base': 'https://api.xkiro.com/v1', 'signup': 'https://xkiro.com/dashboard/api/keys',
               'env': 'XKIRO_API_KEY', 'offer': ':free models', 'verify': ('/usage', 'windows', (401,)),
               'quota_usage': '/usage'},              # its free tier is a daily token quota: every listed model is free while /usage shows one open
-    'llm7': {'all_free': True, 'name': 'LLM7', 'base': 'https://api.llm7.io/v1', 'signup': 'https://dash.llm7.io/', 'env': 'LLM7_API_KEY', 'offer': 'free'},
+    # 9/12/2026, api.llm7.io/v1/models: every model on the pro or turbo tier, with a price per token and usage_based_only
+    'llm7': {'name': 'LLM7', 'base': 'https://api.llm7.io/v1', 'signup': 'https://dash.llm7.io/', 'env': 'LLM7_API_KEY', 'offer': 'paid per token',
+             'not_free': 'its model list prices every model per token (pro and turbo tiers): no free tier left'},
     'zai_api': {'name': 'Z.ai API', 'base': 'https://api.z.ai/api/paas/v4', 'signup': 'https://z.ai/manage-apikey/apikey-list',
                 'env': 'ZAI_API_KEY', 'offer': 'glm flash free', 'free_ids': 'flash'},   # no prices in its list: the flash models are the free ones
     'agnes': {'name': 'Agnes AI', 'base': 'https://apihub.agnes-ai.com/v1', 'signup': 'https://agnes-ai.com/', 'env': 'AGNES_API_KEY',
