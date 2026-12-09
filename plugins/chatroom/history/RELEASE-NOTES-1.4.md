@@ -75,6 +75,14 @@ Fixes from refreshing the spawn catalog before a council.
 - **`spawn refresh` without a room.** Like consult and council, it touches no room.
 - **LLM7 is not free any more.** Its list prices every model per token.
 
+## 1.4.2
+
+- **A council that waits for its models.** A model late by 120 seconds got a spare, and once ten answers were in the
+  others were left. The quick, weak models made the ten, and the strong ones, still searching and thinking after 10-12
+  minutes, were thrown away with nothing saved. Now ten models are in flight at once, a model gives its place only when it
+  fails (quota, refusal, host down, an empty or cut answer), and the council waits for every model it asked, 20 or 40
+  minutes if that is what they take.
+
 ## What I did not do
 
 - The comparison of the four context strategies on one spawn role is still open: the free hosts ran out of daily quota

@@ -1227,34 +1227,40 @@ if section('c1'):
 # ------------------------------------------------------------------------------------------------ C6: a model that is late does not hold the council
 if section('c6'):
     def c6():
-        lock, order = threading.Lock(), []
-        left = threading.Event()
+        lock, order, bad = threading.Lock(), [], []
 
-        def fake(host, mid, msgs, **kw):
+        def slow_first(host, mid, msgs, **kw):
             with lock:
                 order.append(mid)
                 first = len(order) == 1
-            if first:                                            # the first one asked never ends by itself
-                kw['stop'].wait(30)
-                left.set()
-                raise errors.ProviderError('stopped', None, None, 'stopped during the stream', got('what it had said so far ' * 20))
+            if first:                                            # the first one thinks a long while, then answers
+                time.sleep(2.0)
             return got()
         d = tmp('c6')
-        t0 = time.monotonic()
-        res, ended = run_guarded(lambda: sc.council('question', d / 'out', [('', m) for m in STRONG + WEAK], lambda h: True, fake, n=3, say=QUIET, mem=d / 'mem.json', grace=0.2), 30)
+        res, ended = run_guarded(lambda: sc.council('question', d / 'out', [('', m) for m in STRONG + WEAK], lambda h: True, slow_first, n=3, say=QUIET, mem=d / 'mem.json'), 30)
         if not ended:
-            ok('C6 a council of 3 whose first model never answers ends (1.3.6: it waits for it for ever)', False, 'still waiting after 30 s')
-            left.set()
+            ok('C6 a council of 3 with one slow model ends', False, 'still waiting after 30 s')
             return
         good = [r for r in res if r['status'] == 'ok']
-        slow = [r for r in res if r['status'] == 'unfinished']
-        ok('C6 the council has its 3 answers though one model never ended', len(good) == 3, [(r['model'], r['status']) for r in res])
-        ok('C6 the late model is left: marked unfinished, its partial kept, and said in its tries', len(slow) == 1 and (d / 'out' / f"{slow[0]['model']}.partial.md").is_file() and any(t['kind'] == 'unfinished' for t in slow[0]['tries']), [(r['model'], r['status']) for r in res])
-        ok('C6 it was not left at once: a spare started only because it was late, and no more than one', len(order) == 4, order)
-        ok('C6 it was told to stop, so no request is left running', left.wait(10))
-        left.set()
+        ok('C6 a slow model keeps its place: the council waits for it and asks no spare (1.4.1 asked one after 120 s and left the strong slow ones)',
+           len(good) == 3 and len(order) == 3 and order[0] in {r['route'].split(':', 1)[1] for r in good}, (order, [(r['model'], r['status']) for r in res]))
 
-    attempt('C6 the tail of a council', c6)
+        def first_fails(host, mid, msgs, **kw):
+            with lock:
+                if not bad:
+                    bad.append(mid)
+                order.append(mid)
+            if mid == bad[0]:                                    # every route of the first model refuses: it fails
+                raise errors.ProviderError('forbidden', 403, None, 'this model is paid only')
+            return got()
+        order.clear()
+        d = tmp('c6b')
+        res, ended = run_guarded(lambda: sc.council('question', d / 'out', [('', m) for m in STRONG + WEAK], lambda h: True, first_fails, n=3, say=QUIET, mem=d / 'mem.json'), 30)
+        good = [r for r in res if r['status'] == 'ok']
+        ok('C6 a model that fails gives its place to the next one', ended and len(good) == 3 and len({m for m in order if m != bad[0]}) == 3,
+           (order, [(r['model'], r['status']) for r in res]))
+
+    attempt('C6 a council waits for its models and replaces only the ones that fail', c6)
 # ------------------------------------------------------------------------------------------------ C1 over a real socket (localhost only)
 if section('c1s'):
     def c1s():

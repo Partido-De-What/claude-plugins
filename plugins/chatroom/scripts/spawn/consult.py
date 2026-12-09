@@ -13,8 +13,8 @@ not counted. One cap there is, on requests (Q4): a
 question may send BUDGET (5) requests to the hosts, the first, the tries after a 429, the corrections, the resumes, the empty
 answers asked again and the repairs all counted (--once: one request and no other); a round of searching starts the count again.
 The models stand in the line of their host (Q1, one request in flight on a host) and are asked in an order that alternates hosts
-(Q3). A council (C6) does not wait for a model that is late: after GRACE_S another one is asked in its place, and when the council has its
-answers the ones still thinking get GRACE_S more, then are left, unfinished, with what they had said. What still cuts an answer (the host's quota, a gateway's duration limit, a truncated or empty answer) is written in the
+(Q3). A council (C6) keeps N models in flight: a model gives its place to the next one only when it fails, never because it is slow, and
+the council waits for every model it asked: the strong ones think and search for 10-40 minutes. What still cuts an answer (the host's quota, a gateway's duration limit, a truncated or empty answer) is written in the
 outcome, never silent, and never saved as an answer.
 
 OUT_DIR/<model>.md is one answer, with its outcome in the head; OUT_DIR/stato.json is the state, written while the models think
@@ -36,7 +36,6 @@ MAX_OUT = 65536           # output asked of a host that does not say its own max
 MAX_CAP = 262144          # a truncated answer is asked again with twice the output, up to this
 STALL = (180.0, 300.0)    # C1: seconds a route may send no byte at all, and nothing but keep-alives (no text, thought or call), before it is left for another route
 RATE_SWITCH = 10.0        # C2: a wait longer than this, asked by a host, is not waited for when the model has another route
-GRACE_S = 120.0           # C6: how long a model may be on its own before another is asked in its place, and how long the ones still thinking get after the council has its answers
 READ_LONG = 3600          # seconds without a byte before a route is given up: a model that thinks, a host that does not stream
 MIN_CHARS = 400           # shorter is an empty answer or a refusal
 WORKERS = 20
@@ -297,11 +296,11 @@ def estimate_lines(per, n=BUDGET, need=None):
 class Consult:
     def __init__(self, prompt, out, has_key, complete, deadline=None, workers=WORKERS, say=print, web=False, max_tokens=None,
                  retry_dead=False, mem=None, limiter=None, catalog_mod=None, tools_impl=None, read=READ_LONG, budget=BUDGET, effort='high',
-                 stall=STALL, grace=GRACE_S):
+                 stall=STALL):
         self.prompt, self.out, self.has_key, self.complete = prompt, Path(out), has_key, complete
         self.deadline, self.workers, self.say, self.web, self.max_tokens = deadline, workers, say, web, max_tokens
         self.retry_dead, self.read, self.tools_impl = retry_dead, read, tools_impl
-        self.stall, self.grace, self.stops, self.left = stall, grace, set(), threading.Event()     # C1: (no byte, no content) seconds; C6: the tail of a council; the stops of the asks in flight, and "the council is over, they are left"
+        self.stall, self.stops = stall, set()                        # C1: (no byte, no content) seconds; the stops of the asks in flight
         self.budget, self.effort = budget, effort                    # Q4: requests a question may send (None: no cap); Q10: the effort asked of the models
         self.requests, self.used, self.assigned = {}, {}, {}            # Q5: requests sent per host; Q3: models given to each host, and which host each model was given
         self.mem_file = mem if mem is not None else mem_path()
@@ -402,8 +401,6 @@ class Consult:
         from spawn.limiter import Budget
         budget = Budget(self.budget, count=self.count)            # Q4: the requests of this question to the hosts, in one count
         for i, r in enumerate(routes):
-            if self.left.is_set():                                 # C6: the council had its answers and this one was left
-                break
             if budget.left() == 0:
                 from i18n import say
                 row['tries'].append({'host': r['adapter'], 'model_id': r['model_id'], 'kind': 'budget',
@@ -428,7 +425,7 @@ class Consult:
             if self.ask_route(m, r, row, prefix, budget, tpm, more):         # more: another route is free, and a request left to send there (C1, C2)
                 break
         if row['status'] != 'ok':
-            row['status'] = ('unfinished' if self.left.is_set() else 'truncated' if any(t.get('kind') == 'truncated' for t in row['tries']) else 'failed')
+            row['status'] = ('truncated' if any(t.get('kind') == 'truncated' for t in row['tries']) else 'failed')
         row['live'] = {}
         self.write_state()
         return row
@@ -459,8 +456,6 @@ class Consult:
             stop, fired = threading.Event(), threading.Event()
             with self.lock:
                 self.stops.add(stop)
-            if self.left.is_set():
-                stop.set()
             timer = threading.Timer(limit, lambda: (fired.set(), stop.set())) if limit else None
             if timer:
                 timer.start()
@@ -473,14 +468,6 @@ class Consult:
                 kind, detail = _kind_of(exc), ' '.join(str(getattr(exc, 'detail', exc)).split())
                 if kind == 'budget':                  # Q4: the question used its requests: not the route's fault, nothing remembered of it
                     row['tries'].append({'host': host, 'model_id': mid, 'kind': 'budget', 'detail': detail[:300], 's': round(time.time() - t0)})
-                    return False
-                if self.left.is_set() and not fired.is_set():      # C6: left by the council, not failed: what it had said is kept, and nothing is held against the route
-                    part = (getattr(exc, 'partial', None) or {}).get('text') or ''
-                    if part.strip():
-                        self.save(m, row, prefix, part, partial=True)
-                    from i18n import say
-                    row['tries'].append({'host': host, 'model_id': mid, 'kind': 'unfinished', 'detail': say('spawn.consult.left_try', s=round(time.time() - t0), chars=len(part)),
-                                         's': round(time.time() - t0)})
                     return False
                 if fired.is_set():
                     kind, detail = 'deadline', f'deadline of {int(limit)} s reached' + (f' ({host} gateway limit)' if gateway and limit < (self.deadline or 1e9) else '')
@@ -627,10 +614,11 @@ class Consult:
         return self.report()
 
     def run_until(self, todo, need):
-        """C6: ask in order until `need` models answered. A model that has been on its own for self.grace seconds does not hold its place: the
-        next one is asked as well (a spare), and when the council has its answers the ones still thinking get self.grace more, then are left:
-        told to stop, kept as unfinished with what they had said. A council that cannot have its answers (no other model with a free route) waits for the rest"""
-        queue, cv, flying = list(todo), threading.Condition(), {}                  # flying: thread -> (when it started, the model)
+        """C6: `need` models in flight at once, in order. A model gives its place to the next one only when it fails (quota, refusal,
+        host down, an empty or cut answer), never because it is slow, and the council waits for every model it asked: the strong ones
+        think and search for 10-40 minutes (1.4.1 asked a spare after 120 s and left the late ones, so the quick weak models made the
+        council and the strong ones were thrown away). A model that hangs ends on its own limits (STALL, READ_LONG, --deadline)"""
+        queue, cv, flying = list(todo), threading.Condition(), set()
 
         def good():
             with self.lock:
@@ -641,50 +629,21 @@ class Consult:
                 self.ask_model(*item)
             finally:
                 with cv:
-                    flying.pop(threading.current_thread(), None)
+                    flying.discard(threading.current_thread())
                     cv.notify_all()
 
         def start():                                                           # the cv held
             item = self.take(queue)                                            # Q3: the next on a host that has had the fewest, the smartest of them
-            t = threading.Thread(target=one, args=(item,), daemon=True)        # daemon: a model left behind does not hold the process
-            flying[t] = (time.monotonic(), item[2]['canonical'])
+            t = threading.Thread(target=one, args=(item,), daemon=True)
+            flying.add(t)
             t.start()
-        quorum_at, behind = None, []
         with cv:
             while True:
-                now = time.monotonic()
-                if quorum_at is None and good() >= need:
-                    quorum_at = now
-                if quorum_at is not None:
-                    if not flying or now - quorum_at >= self.grace:
-                        behind = list(flying.items())
-                        break
-                    wait = self.grace - (now - quorum_at)
-                else:
-                    fresh = sum(1 for t0, _ in flying.values() if now - t0 < self.grace)
-                    while queue and good() + fresh < need and len(flying) < self.workers:
-                        start()
-                        fresh += 1
-                    if not flying:
-                        break
-                    live = [t0 + self.grace - now for t0, _ in flying.values() if now - t0 < self.grace]
-                    wait = min(live) if live else None
-                cv.wait(wait)
-        if behind:
-            self.left.set()
-            with self.lock:
-                for ev in list(self.stops):
-                    ev.set()
-            for t, _ in behind:                                                # a stop ends a stream that speaks; one that is silent is left to the process's end
-                t.join(2.0)
-            with self.lock:
-                for _, name in behind:
-                    row = self.rows.get(name)
-                    if row and row.get('status') == 'asking':
-                        row['status'] = 'unfinished'
-                        row['live'] = {}
-            from i18n import say
-            self.say(say('spawn.consult.left', n=len(behind), s=int(self.grace)))
+                while queue and good() + len(flying) < need and len(flying) < self.workers:   # a place frees only when a model fails
+                    start()
+                if not flying:
+                    break
+                cv.wait()
         if good() < need:
             self.say(f'only {good()} of {need} answered: no other model with a free route was left')
 

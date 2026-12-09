@@ -2443,8 +2443,6 @@
  "spawn.err.noOverride": "Moving lines is not available yet.",
  "spawn.account.plan": "{host}: your plan does not include this, or it is disabled. Check the plan on the host's site.",
  "spawn.consult.requests": "Requests sent to the hosts: {hosts} ({n} in all)",
- "spawn.consult.left_try": "left after {s} s, the council was complete ({chars} characters kept)",
- "spawn.consult.left": "{n} model(s) still thinking after {s} s: the council has its answers, they are left as unfinished (what they had said is kept as .partial.md).",
  "spawn.consult.est.total_same": "  in all: models {models}, hosts {hosts}, requests {lo}",
  "spawn.consult.est.total": "  in all: models {models}, hosts {hosts}, requests {lo} to {hi}",
  "spawn.consult.est.nocap": "no cap",
