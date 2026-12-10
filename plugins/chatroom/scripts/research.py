@@ -3562,6 +3562,9 @@ def cmd(room, a):
 def _cmd(room, a):
     act = a.pairs[0] if a.pairs else 'status'
     rest = a.pairs[1:]
+    if act == 'campaign':                             # N1: many experiments, each with its own question and threshold (campaign.py); no contract needed
+        import campaign
+        return campaign.cmd(room, a, rest)
     split = lambda v: [x.strip() for x in (v or '').split(',') if x.strip()]
     post = lambda line: (room.append(a.name or 'LEAD', line, 'board'), print(line))
     if act == 'init':

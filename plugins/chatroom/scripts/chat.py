@@ -571,6 +571,10 @@ def busy_elsewhere(room, k, items=None):
     except Exception:
         pass
     d = room.dir / 'research'
+    camp = read_json(d / 'campaign' / 'campaign.json', None)
+    if isinstance(camp, dict) and any(r.get('state') in ('queued', 'running') and k in (r.get('by'), (camp.get('experiments', {}).get(r.get('exp')) or {}).get('owner'))
+                                      for r in (camp.get('runs') or {}).values()):
+        return 'run'                                  # a campaign run of its own, queued or going: it may last days (R8)
     q = read_json(d / 'queue.json', [])
     if any(isinstance(x, dict) and x.get('by') == k for x in (q if isinstance(q, list) else [])) \
             or (read_json(d / 'state.json', {}).get('pending') or {}).get('by') == k:
@@ -4341,7 +4345,8 @@ MCP_TOOLS = [
      'inputSchema': {'type': 'object', 'required': ['action'], 'properties': {
          'action': {'type': 'string', 'enum': ['evaluate', 'status', 'view', 'expand', 'propose-idea', 'propose-evidence', 'curate',
                                                'direction', 'conclude', 'verdict', 'revoke', 'reanchor', 'hold', 'release',
-                                               'allow-fix', 'report', 'queue']},
+                                               'allow-fix', 'report', 'queue', 'campaign']},
+         'args': {'type': 'string', 'description': 'campaign: the words after it, e.g. "brief 0.10", "prereg 0.10 metric=ce threshold=-0.05", "run 0.10", "decide 0.10"'},
          'desc': {'type': 'string'}, 'id': {'type': 'string', 'description': 'expand/revoke: the record; conclude: the worker'},
          'idea': {'type': 'string'}, 'kind': {'type': 'string'}, 'of': {'type': 'string'}, 'seed': {'type': 'string'},
          'text': {'type': 'string'}, 'source': {'type': 'string'}, 'accept': {'type': 'string'}, 'reject': {'type': 'string'},
@@ -4477,6 +4482,12 @@ def mcp_call(room, name, tool, args, cancel=None, wait_cap=None):
             elif tool == 'research':
                 ns.pairs, ns.desc = [str(args.get('action', 'status'))], args.get('desc')
                 act = ns.pairs[0]
+                if act == 'campaign':                 # N1: workers prereg, run, note, decide; the lead's acts are checked in campaign.py
+                    import shlex
+                    ns.pairs = ['campaign', *shlex.split(str(args.get('args') or 'status'), posix=True)]
+                    ns.seed, ns.reason, ns.text, ns.note = args.get('seed'), args.get('reason'), args.get('text'), None
+                    cmd_research(room, ns)
+                    return out.getvalue().strip() or 'ok', False
                 if act not in ('evaluate', 'status', 'view', 'expand', 'propose-idea', 'propose-evidence', 'curate', 'direction',
                                'conclude', 'verdict', 'revoke', 'reanchor', 'hold', 'release', 'allow-fix', 'report', 'queue'):
                     return say('chat.say.mcp_call.research_the_lead_starts'), True
@@ -5594,7 +5605,7 @@ def cmd_alerts(room, a):
     def needs_lead(m, line):
         kind = line.split(' ', 3)[2] if line.startswith('WATCH #') else ''
         if m.get('kind') == 'board':                  # the kernel: a new global best, a crash or a verdict (the lead moves the phase), not every run
-            return bool(re.search(r'NEW GLOBAL BEST|NUOVO MIGLIORE GLOBALE|CRASH|(?i:verdetto|verdict)', m.get('text', '')))
+            return bool(re.search(r'NEW GLOBAL BEST|NUOVO MIGLIORE GLOBALE|CRASH|(?i:verdetto|verdict)|🧪.*\b(?:PASSED|FAILED|INCONCLUSIVE|ERROR)\b', m.get('text', '')))   # R23: an experiment decided
         return kind != 'MSG' or (any(tags(m.get('text', ''), n) for n in relay_leads) and not is_ack(m.get('text', '')))
     ctx_said = {}                                     # the last context CHECK said of each agent, in this relay
     seen_path = room.dir / f'checks_seen{name}.json'   # the relay restarts every 30 min: what it said stays said
@@ -5658,7 +5669,7 @@ def cmd_alerts(room, a):
             for line in alert_lines(room, [*new], users):
                 out(line, urgent=True, flush=True)
             if a.messages:
-                research_room = (room.dir / 'research' / 'contract.json').is_file()
+                research_room = (room.dir / 'research' / 'contract.json').is_file() or (room.dir / 'research' / 'campaign' / 'campaign.json').is_file()
                 for m in new:
                     if m.get('from') in relay_leads:
                         continue
@@ -5694,6 +5705,13 @@ def cmd_alerts(room, a):
             Locks(room).tick()
             for line in ([] if is_paused(room) else dissolve_idlefree(room)):      # an agent idle next to a free task is given it, and the lead is told
                 out(line, act=False, flush=True)
+            if (room.dir / 'research' / 'campaign' / 'campaign.json').is_file():
+                import campaign                       # N4, N18: the campaign's scheduler; the lead hears what ended, stalled or could not start
+                try:
+                    for kind, line in campaign.tick(room):
+                        out(f'CAMPAIGN {line}', act=kind in ('ended', 'stalled', 'start_failed', 'no_resource'), flush=True)
+                except (OSError, ValueError, KeyError) as exc:
+                    out(f'CAMPAIGN tick failed: {exc}', act=True, flush=True)
             if (room.dir / 'research' / 'state.json').is_file():
                 import research
                 try:
@@ -7587,7 +7605,8 @@ def _main():
     p.add_argument('--round', type=int, help='research init: attempts per round (default 10); research round open/close: this round\'s')
     p.add_argument('--decision', help='research round close: more (the next round opens) or done (phase 3 may follow)')
     p.add_argument('--of', help='research evaluate: what an ablation or baseline is measured against (att-N)')
-    p.add_argument('--seed', help='research evaluate: a seed handed to the evaluator as CHATROOM_SEED')
+    p.add_argument('--seed', help='research evaluate: a seed handed to the evaluator as CHATROOM_SEED; research campaign run: the run\'s seed')
+    p.add_argument('--update', action='store_true', help='research campaign import: read the table again into the campaign (runs keep the text they ran with)')
     p.add_argument('--env', help='research plan add: K=V,K2=V2, the environment a planned ablation switches; research evaluate/queue with --kind probe or explore: the environment of that run, registered in its line')
     p.add_argument('--worker', help='research plan add: the worktree to run it in (default: the one that made --of); research dry-eval: the worktree to try the evaluator in (default: yours)')
     p.add_argument('--text', help='research propose-evidence/conclude: the text')
