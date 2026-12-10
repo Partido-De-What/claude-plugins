@@ -31,7 +31,8 @@ def installed_path():
 
 def command(plugin):
     uv = os.environ.get('CHATROOM_UV') or shutil.which('uv') or 'uv'
-    return [uv, 'run', '--python', '3.14', '--project', str(plugin), 'python', str(plugin / 'scripts' / 'chat.py'), 'mcp']
+    return [uv, 'run', '--quiet', '--python', '3.14', '--project', str(plugin), '--frozen',   # I2: --frozen skips the lock check: 3.6 s -> 0.45 s, a timeout of 30 s at a session resume
+            'python', str(plugin / 'scripts' / 'chat.py'), 'mcp']
 
 
 def install():

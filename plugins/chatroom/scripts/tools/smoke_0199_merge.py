@@ -362,7 +362,7 @@ def launch():
 
 
 rc, args, err = launch()
-ok('launcher: starts chat.py mcp of the installed version through uv, passes the exit code on', rc == 7 and args and args[-2:] == [str(old / 'scripts' / 'chat.py'), 'mcp'] and args[:5] == ['run', '--python', '3.14', '--project', str(old)], (rc, args, err))
+ok('launcher: starts chat.py mcp of the installed version through uv, passes the exit code on', rc == 7 and args and args[-2:] == [str(old / 'scripts' / 'chat.py'), 'mcp'] and args[:6] == ['run', '--quiet', '--python', '3.14', '--project', str(old)] and '--frozen' in args, (rc, args, err))
 uvenv = (TMP / 'uvenv.txt').read_text(encoding='utf-8')
 ok('launcher: uv gets the environment folder of chat.py (not a .venv inside the plugin, which an update leaves behind)', Path(uvenv) == cfg / 'chatroom' / 'env', uvenv)
 new = install_at('0.19.9')                                                   # the update: installed_plugins.json now names the new folder
