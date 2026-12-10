@@ -382,7 +382,7 @@ if section('K16'):
         run(room, 'research', 'amend', '--final-dry', f'"{sys.executable}" "{ok_py}"', '--as', 'LEAD')
         c, o = run(room, 'research', 'final', '--dry', '--as', 'LEAD')
         ok('K16 a passing dry run is reported in phase 2, and the final did not run', c == 0 and 'passed' in o and not state(room).get('final'), o)
-    # the pruning, on made-up runs: the newest ARTIFACT_RUNS and every keep stay
+    # the pruning, on made-up runs: with artifact_runs 2, the newest two and every keep stay
     d, w = BASE / 'k16-prune', BASE / 'k16-prune-work'
     (d / 'runs').mkdir(parents=True)
     (w / 'out').mkdir(parents=True)

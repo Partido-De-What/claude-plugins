@@ -53,7 +53,7 @@ AUX_KINDS = ('ablation', 'baseline', 'control', 'repeat')
 ROUND_MAX = 10            # attempts in one round of phase 2: then results are read, searched on and the lead decides
 REPLICA_GAIN = 0.10       # a keep that gains less than this is measured once more before it counts (noise gave 7% on equal code)
 IDLE_ASSIGN_MIN = 20      # minutes after an assign with no run of that worker: the run never started
-KERNEL = (0, 11, 2)      # written into the state: an older kernel (another install, an MCP server not restarted) refuses it
+KERNEL = (0, 12, 0)      # written into the state: an older kernel (another install, an MCP server not restarted) refuses it
 AUX_BASE, SMOKE_BASE = 100000, 200000   # numbers of evidence and smoke runs: never the same as an attempt's (at most 100000)
 NO_HOOKS = str(Path(__file__).resolve().parent / '.no-git-hooks')   # a folder that does not exist: git finds no hooks there
 POLICY = {'artifact_runs': 0, 'artifact_max_mb': 0, 'similar': 0.5, 'idea_rules': 1, 'queue_retry_max': 0, 's_max': S_MAX,
@@ -614,9 +614,13 @@ def amend(room, by, evaluate=None, budget_min=None, max_evals=None, result_file=
             if not sep or k not in POLICY:
                 raise ValueError(say('kernel.policy.bad', pair=pair, keys=', '.join(POLICY)))
             try:
-                c.setdefault('policy', {})[k] = type(POLICY[k])(v)
+                val = type(POLICY[k])(v)
             except ValueError:
                 raise ValueError(say('kernel.policy.bad', pair=pair, keys=', '.join(POLICY)))
+            if (k == 'log_tail_mb' and val < 1) or (k == 'similar' and not 0 <= val <= 1) or (k != 'machine_lock' and isinstance(val, (int, float)) and val < 0) \
+                    or (k == 'machine_lock' and not re.fullmatch(r'[A-Za-z0-9_-]{1,40}', val)):   # L6
+                raise ValueError(say('kernel.policy.bad', pair=pair, keys=', '.join(POLICY)))
+            c.setdefault('policy', {})[k] = val
         said.append(say('kernel.policy.set', spec=json.dumps(c['policy'], ensure_ascii=False)))
     if keep is not None:                                  # R14: data folders the clean before and after each run leaves alone; at any time
         new = [k.strip().replace('\\', '/').strip('/') + '/' for k in keep if k.strip().strip('/.')]
@@ -686,7 +690,7 @@ def _clean(work, c):
     """remove every untracked or ignored file but the kept data folders; never stops a run: a file still held by a
     leftover process (Windows) is reported, not fatal"""
     excl = [x for k in c.get('keep', []) for x in ('-e', '/' + k)]
-    gone = _git(work, 'clean', '-ndx', *excl, check=False)   # R14: what it is about to remove, written down first
+    gone = _git(work, 'clean', '-nffdx', *excl, check=False)   # R14: what it is about to remove, written down first
     if gone.strip():
         try:
             with open(Path(c.get('work') or work).parent / 'runs' / 'cleaned.log', 'a', encoding='utf-8') as f:
@@ -1046,8 +1050,6 @@ def stop_early(values, repeats, loses):
     return sum(1 for v in values if loses(v)) >= repeats // 2 + 1
 
 
-ARTIFACT_MAX = 500 * 1024 * 1024                          # per run: what the evaluator wrote past this is not copied
-ARTIFACT_RUNS = 10                                        # numbered runs whose artifacts stay, besides the keeps and the final
 
 
 def _artifact_paths(items):
@@ -1077,7 +1079,7 @@ def _keep_artifacts(c, work, d, n, since):
                 cap = _pol(c, 'artifact_max_mb') * 1024 * 1024
                 if cap and total > cap:                    # R5: said in the run's folder, never silent
                     dest.mkdir(parents=True, exist_ok=True)
-                    (dest / 'NOT_COPIED.txt').write_text(f'over artifact_max_mb ({int(cap // 1024 ** 2)} MB) at {f}: the rest stays in the worktree\n', encoding='utf-8')
+                    (dest / 'NOT_COPIED.txt').write_text(f'over artifact_max_mb ({int(cap // 1024 ** 2)} MB) at {f}: this file and the ones after it were not copied; the clean before the next run removes them unless keep names their folder (research amend --keep)\n', encoding='utf-8')
                     return
                 to = dest / f.relative_to(work)
                 to.parent.mkdir(parents=True, exist_ok=True)
@@ -1092,12 +1094,12 @@ def _keep_artifacts(c, work, d, n, since):
         pass
 
 
-def _tail(path, mb):
-    """R20: the last mb MB of a log (a training log of hundreds of MB was read whole at every repeat)"""
+def _tail(path, mb, start=0):
+    """R20: the last mb MB of a log, from byte start on (a training log of hundreds of MB was read whole at every repeat)"""
     try:
         with open(path, 'rb') as f:
             size = f.seek(0, 2)
-            f.seek(max(0, size - int(mb * 1024 * 1024)))
+            f.seek(max(start, size - int(max(1, mb) * 1024 * 1024)))
             return f.read().decode('utf-8', errors='replace')
     except OSError:
         return ''
@@ -1146,13 +1148,13 @@ def _measure_free(c, work, d, n, env, log, on_start=None, enough=None):
         run_env = dict(env, CHATROOM_REPEAT=str(k + 1))
         if c.get('metric_source') == 'file':
             run_env['CHATROOM_RESULT'] = str(result)
-        start = len(text)
+        start = log.stat().st_size if (c.get('build') or k) and log.is_file() else 0
         code, s = _run(c['evaluate'], work, log, 2 * c['budget_s'], run_env, mode='ab' if (c.get('build') or k) else 'wb',
                        on_start=on_start)
         secs += s
         c['_slow'] = max(c['_slow'], s)
         text = _tail(log, _pol(c, 'log_tail_mb'))
-        out = text[start:] if len(text) >= start else text
+        out = _tail(log, _pol(c, 'log_tail_mb'), start)      # A1: this repeat's own output, its last log_tail_mb at most
         for line in re.findall(r'^\s*protocol\s*:\s*(.+?)\s*$', out, re.MULTILINE | re.IGNORECASE):
             if line not in protocol:                          # the same protocol in every repeat counts once
                 protocol.append(line)
@@ -1246,6 +1248,8 @@ def evaluate(room, name, desc, idea=None, kind='attempt', of=None, seed=None, ex
     chat. kind=attempt (phase 2) competes for the best; ablation, baseline, control, repeat (phase 3) only measure;
     smoke (phase 1) checks the evaluator runs"""
     c, st = _state(room)
+    if st.get('drain'):                                   # M8: drained for an update: no run starts, the queued ones wait
+        raise ValueError(say('kernel.drain.refused'))
     if kind not in ('attempt', 'fix', 'smoke', 'explore', 'probe', *AUX_KINDS):
         raise ValueError(say('kernel.evaluate.kind_attempt_fix_smoke', AUX_KINDS=", ".join(AUX_KINDS)))
     extra_env = env_pairs(extra_env) or None
@@ -2497,7 +2501,6 @@ def _queue_runner(room):
 
 
 QUEUE_RETRY_S = 300       # a queued run the precheck refused (or whose machine died) tries again after this many seconds
-QUEUE_RETRY_MAX = 72      # tries (6 hours at 5 minutes) before the run is dropped with a line
 
 
 def _requeue(room, lead, x, why):
@@ -2534,7 +2537,7 @@ def wait_runs(room, runs=None, minutes=None, poll=5):
     while True:
         c, st = _state(room)
         new = st['attempts'][first:]
-        quiet = quiet + 1 if listed and not _queue(room) and not _run_alive(room) and not st.get('pending') else 0
+        quiet = quiet + 1 if (not _queue(room) or st.get('drain')) and not _run_alive(room) and not st.get('pending') else 0   # M6
         why = 'runs' if runs and len(new) >= runs else 'list' if quiet >= 2 else 'timeout' if time.time() >= end else ''
         if why:
             lines = '\n'.join(say('kernel.wait.line', n=a['n'], kind=a['kind'], status=a['status'], by=a.get('worker', ''),
@@ -3649,6 +3652,9 @@ def _cmd(room, a):
             raise ValueError(say('kernel.drain.lead'))
         on = (rest[:1] or ['on'])[0] != 'off'
         _edit(room, lambda c2, s2: s2.__setitem__('drain', on))
+        if (room.dir / 'research' / 'campaign' / 'campaign.json').is_file():   # M8: one drain for the kernel and the campaign
+            import campaign
+            campaign._edit(room, lambda cc: cc.__setitem__('drain', on))
         _log(room, a.name, 'drain', {'on': on})
         return post(say('kernel.drain.on') if on else say('kernel.drain.off'))
     if act == 'amend':

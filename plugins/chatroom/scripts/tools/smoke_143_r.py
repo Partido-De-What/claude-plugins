@@ -65,6 +65,8 @@ ok('R defaults: artifacts never pruned, no cap, queue never drops, wait until do
 room, repo = research_room('pol')
 c, o = run(room, 'research', 'amend', '--policy', 'similar=0', '--policy', 'crash_max=0', '--policy', 'machine_lock=blackwell', '--as', 'LEAD')
 ok('N12 amend --policy sets the limits in the contract', c == 0 and contract(room)['policy'] == {'similar': 0.0, 'crash_max': 0, 'machine_lock': 'blackwell'}, (o, contract(room).get('policy')))
+c, o = run(room, 'research', 'amend', '--policy', 'log_tail_mb=0', '--as', 'LEAD')
+ok('L6 a limit out of range is refused', c != 0, o)
 c, o = run(room, 'research', 'amend', '--policy', 'nonsense=1', '--as', 'LEAD')
 ok('N12 an unknown limit is refused', c != 0, o)
 c, o = run(room, 'research', 'amend', '--policy', 'similar=0.9', '--as', 'W')
@@ -93,10 +95,14 @@ big = BASE / 'big.log'
 big.write_text('x' * (2 * 1024 * 1024) + '\nloss: 3\n', encoding='utf-8')
 ok('R20 the tail of a big log keeps its last lines', research._tail(big, 1).rstrip().endswith('loss: 3') and len(research._tail(big, 1)) <= 1024 * 1024 + 10)
 
+ok('A1 a repeat reads its own output from its byte offset', research._tail(big, 1, big.read_bytes().rindex(b'loss')).strip() == 'loss: 3')
+
 # R22: drain
 c, o = run(room, 'research', 'drain', 'on', '--as', 'LEAD')
 st = json.loads((room / 'research' / 'state.json').read_text(encoding='utf-8'))
 ok('R22 research drain on: the state says so', c == 0 and st.get('drain') is True, o)
+c, o = run(room, 'research', 'evaluate', '--desc', 'during drain', '--as', 'W')
+ok('M8 a direct evaluate is refused while drained', c != 0 and 'drain' in o, o)
 c, o = run(room, 'research', 'drain', 'off', '--as', 'LEAD')
 ok('R22 drain off', json.loads((room / 'research' / 'state.json').read_text(encoding='utf-8')).get('drain') is False)
 

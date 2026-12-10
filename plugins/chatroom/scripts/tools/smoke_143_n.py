@@ -166,13 +166,18 @@ ok('R22 drain off: it starts', until(lambda: (campaign.tick(r), campaign._load(r
 GITBASH = next((str(p) for p in ([Path(shutil.which('git')).parents[2] / 'bin' / 'bash.exe'] if shutil.which('git') and os.name == 'nt' else []) + [Path('/bin/bash')] if p.exists()), None)
 if GITBASH:                                            # Git's bash, not WSL's (System32 bash.exe), stands for the host
     fake = BASE / 'fakessh.py'
-    fake.write_text(f'import subprocess, sys\nr = subprocess.run([{GITBASH!r}, "-c", sys.argv[2]], capture_output=True)\n'
+    fake.write_text(f'import subprocess, sys\nr = subprocess.run([{GITBASH!r}, "-c", sys.argv[-1]], capture_output=True)\n'
                     'sys.stdout.buffer.write(r.stdout); sys.stderr.buffer.write(r.stderr); sys.exit(r.returncode)\n', encoding='utf-8')
     remote = BASE / 'remote'
     remote.mkdir()
     camp(room, 'resource', 'bw', 'kind=ssh', 'host=me@box', f'workdir={remote.as_posix()}', f'ssh={PY} {fake.as_posix()}')
-    camp(room, 'prereg', '0.2', 'resource=bw', 'command=echo \'{"metric": 0.9}\' > "$CHATROOM_RESULT"; echo trained')
+    camp(room, 'prereg', '0.2', 'resource=bw', 'command=sleep 8; echo \'{"metric": 0.9}\' > "$CHATROOM_RESULT"; echo trained')
+    t0 = time.time()
     camp(room, 'run', '0.2', who='W2')
+    ok('C1 the ssh start returns at once, not at the end of the run', time.time() - t0 < 7 and campaign._load(r)['runs']['0.2#2']['state'] == 'running',
+       (time.time() - t0, campaign._load(r)['runs']['0.2#2']))
+    campaign.tick(r)
+    ok('C1 a second tick does not start it again', sum(1 for x in campaign._load(r)['runs'].values() if x['exp'] == '0.2' and x['state'] == 'running') <= 1)
     done = until(lambda: (campaign.tick(r), campaign._load(r)['runs']['0.2#2']['state'] == 'ended')[1], 60)
     r2 = campaign._load(r)['runs']['0.2#2']
     ok('N5 an ssh run starts with nohup on the host, ends, and its result comes home', done and (r2.get('result') or {}).get('metric') == 0.9, r2)
@@ -204,6 +209,39 @@ ok('MCP research action=campaign args="brief 0.2"', not err and 'Pre-registratio
 
 # decide_values: inconclusive when the interval crosses the threshold
 ok('N2 an interval across the threshold is inconclusive', campaign.decide_values([-0.04, -0.06, -0.05, -0.07, -0.03], -0.05, 'min')[0] == 'inconclusive')
+
+# fact-check RN
+ok('A8 three values use Student\'s t: inconclusive, not passed', campaign.decide_values([1.1, 1.2, 1.3], 1.0, 'max')[0] == 'inconclusive')
+ex, _ = campaign.parse_table(TABLE.replace('| 1080, conferma 2-3 h Blackwell |', '| dopo 0.2 |'))
+ok('import: "dopo 0.2" is a dependency', ex['1.1'].get('deps') == ['0.2'], ex['1.1'])
+c, o = camp(room, 'prereg', '1.1', 'command=echo hi', who='W1')
+ok('M2 a worker cannot set the command of an experiment nobody owns', c != 0, o)
+c, o = camp(room, 'decide', '0.2', who='W1')
+ok('M2 nor decide one that is not its own', c != 0, o)
+bad = f'"{PY}" -c "import json,os; json.dump({{\\"metric\\": \\"0.5\\"}}, open(os.environ[\\"CHATROOM_RESULT\\"],\\"w\\"))"'
+spec = BASE / 'spec.json'
+spec.write_text(json.dumps({'1.1': {'metric': 'm', 'direction': 'max', 'threshold': 1, 'resource': 'cpu', 'command': bad}}), encoding='utf-8')
+c, o = camp(room, 'prereg-file', str(spec), extra=('--reason', 'string metric on purpose'))
+ok('prereg-file pre-registers from a JSON file', c == 0 and campaign._load(r)['experiments']['1.1']['prereg']['command'] == bad, o)
+c, o = camp(room, 'run', '1.1')
+done = until(lambda: (campaign.tick(r), campaign._load(r)['experiments']['1.1']['status'] in ('error', 'ran'))[1], 60)
+ok('C2 a string metric: the run is an error with its cause, the scheduler goes on', done and campaign._load(r)['experiments']['1.1']['status'] == 'error'
+   and 'finite number' in (campaign._load(r)['runs'][campaign._load(r)['experiments']['1.1']['runs'][-1]].get('result_error') or ''), campaign._load(r)['experiments']['1.1'])
+art = BASE / 'artw'
+(art / 'out' / 'a').mkdir(parents=True)
+(art / 'out' / 'b').mkdir(parents=True)
+(art / 'out' / 'a' / 'ckpt.bin').write_text('A')
+(art / 'out' / 'b' / 'ckpt.bin').write_text('B')
+cc = campaign._load(r)
+cc['policy']['artifacts_dir'] = str(BASE / 'store')
+cc['runs']['0.1#1']['cwd'] = str(art)
+items = campaign._artifacts(r, cc, {'id': '0.1', 'prereg': {'artifacts': ['out']}}, '0.1#1')
+ok('A6 two ckpt.bin in two folders are two copies', len({i.get('copy') for i in items}) == 2 and all(i.get('copy') for i in items), items)
+camp(room, 'prereg', '0.3x', 'deps=1.1', 'command=echo x')
+camp(room, 'run', '0.3x')
+campaign.tick(r)
+last = campaign._load(r)['runs'][campaign._load(r)['experiments']['0.3x']['runs'][-1]]
+ok('M10 a run whose dependency can never pass is blocked, not held', last['state'] == 'blocked' and chat.busy_elsewhere(r, 'LEAD') != 'run', last)
 
 print(f'\n{fails} FAIL' if fails else '\nall ok')
 sys.exit(1 if fails else 0)
