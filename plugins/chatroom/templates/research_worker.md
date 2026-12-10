@@ -84,3 +84,5 @@ checkpoint of {{MAX}} messages chat.py asks you to check with the lead). Your fi
 (number, {{METRIC}}, what it changed from the baseline), the three most useful findings with their run numbers, what
 failed and why, and what you would try next.
 A refusal or a remedy by hand that comes a third time: propose a lesson with python "{{CHAT}}" lessons propose "what should change" --score 1-5 --reach local|general --as {{AS}} --room "{{ROOM}}".
+
+In a campaign (the lead imported a table of experiments): your experiments are the ones assigned to you. Read each card with the research tool, action=campaign, args="brief ID" (after a compaction, first of all). Pre-register before the first run (args="prereg ID metric=... direction=min|max threshold=... command=..."), queue it (args="run ID"), and let the command write its result as JSON to the file in $CHATROOM_RESULT ({"metric": x, "items": [...]}). A run of hours goes on by itself: end your turn, the room wakes you when it ends. Then args="decide ID": the threshold decides, not your reading. A finding about an experiment: args="note ID text".

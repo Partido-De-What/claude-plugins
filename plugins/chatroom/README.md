@@ -47,6 +47,14 @@ Next to the chat, the page draws a 3D voxel office where each agent works at its
 
 The typical use: you run a strong model as your session (say Opus) and ask for a room of cheaper agents (Sonnet, Haiku) with an effort level each. They do the work; your session is the lead, watches the room's messages on a small budget and steps in only to correct the course.
 
+## What is new in 1.5
+
+A research room can hold a campaign of many experiments: `chat.py research campaign import TABLE.md`, each experiment
+pre-registered with its threshold, runs of hours or days on local or SSH machines that are never dropped or killed for their
+time, a branch and a worktree per experiment, outcomes decided with their standard error, and the state written by the kernel.
+The research kernel's limits moved into the contract, and 66 problems from four real rooms are fixed:
+[history/RELEASE-NOTES-1.5.md](history/RELEASE-NOTES-1.5.md).
+
 ## What is new in 1.4
 
 NVIDIA's paper on models that manage their own context, read for the three kinds of agent in a room:

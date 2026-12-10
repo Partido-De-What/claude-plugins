@@ -377,3 +377,18 @@ contro le evidenze.
 ## Lezioni: cosa vale su questa macchina e cosa vale ovunque
 
 Un'ottimizzazione o un'impostazione che una stanza di ricerca trova dipende spesso dalla macchina su cui è girata (la GPU, il driver, la cache, un percorso). Dai a ogni ottimizzazione o bug che porti fuori dalla stanza un punteggio da 1 a 5 e dichiara il suo ambito: `lessons propose "regola" --score N --reach local|general --scope "quando vale"`. `local` è di questa macchina; `general` è solo ciò che hai visto tenere su più tipi di hardware o nell'harness stesso. Un 4 o un 5 lo applica l'harness come lezione, da 1 a 3 aspetta la chiusura e lo vede solo il creatore del plugin (un file chiamato `creator` nella cartella chatroom della configurazione Claude dell'utente, oppure `CHATROOM_CREATOR=1`; non lo crea nessuno da solo, quindi chiedilo all'utente); `python CHAT lessons close --room ROOM` stampa le due liste separate.
+
+## Una campagna: tanti esperimenti, ognuno con la sua soglia
+
+Quando il lavoro è una tabella di esperimenti (sonde, training, misure, ognuno decide una cosa sua) e non un file da
+migliorare, usa la campagna: `research campaign import TABELLA.md` (ogni riga con un id diventa un esperimento, livelli e
+risorse letti dalle celle), poi per ogni esperimento `research campaign prereg ID metric=... direction=min|max
+threshold=... command="..." resource=... [cwd=worktree] [deps=A,B] [items=N]`, e `research campaign run ID`. Le corse
+partono quando la loro risorsa ha uno slot libero (`research campaign resource NOME kind=local|ssh slots=N host=... workdir=...`),
+staccate, e non vengono mai tolte o uccise per il tempo: uno stallo viene detto, `research campaign stop ID` ne ferma una. Il
+comando scrive il risultato in JSON nel file di `$CHATROOM_RESULT` (`{"metric": x, "items": [...]}`); `research campaign
+decide ID` dà l'esito con il suo errore. Dai a ogni worker i suoi esperimenti (`research campaign assign ID NOME`): la sua
+scheda è `research campaign brief ID`, riscritta a ogni evento, la prima cosa da leggere dopo una compattazione. `STATO.md`,
+`TABLE.md` e `TABLE.csv` in `ROOM/research/campaign/` li scrive il kernel; `research campaign hours` e `check` prima delle
+corse lunghe; `research campaign drain on` prima di un aggiornamento. Il relay fa girare lo scheduler e ti sveglia quando una
+corsa finisce, si ferma o un esperimento è deciso.

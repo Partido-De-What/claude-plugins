@@ -358,3 +358,18 @@ the background; answers are written to the file as they come. Treat them as opin
 ## Lessons: what holds on this machine and what holds everywhere
 
 A speed-up or a setting that a research room finds often depends on the machine it ran on (the GPU, the driver, the cache, a path). Score each optimization or bug you carry out of the room from 1 to 5 and say its reach: `lessons propose "rule" --score N --reach local|general --scope "when it applies"`. `local` is this machine's; `general` is only what you saw hold on more than one kind of hardware or in the harness itself. A 4 or a 5 is applied by the harness as a lesson, a 1 to 3 waits for the closing and only the plugin's creator sees it (a file named `creator` in the chatroom folder of the user's Claude config, or `CHATROOM_CREATOR=1`; nobody creates it by itself, so ask the user); `python CHAT lessons close --room ROOM` prints the two lists apart.
+
+## A campaign: many experiments, each with its own threshold
+
+When the work is a table of experiments (probes, trainings, measures, each deciding something of its own) and not one file
+to improve, use the campaign: `research campaign import TABLE.md` (every row with an id becomes an experiment, levels and
+resources read from the cells), then for each experiment `research campaign prereg ID metric=... direction=min|max
+threshold=... command="..." resource=... [cwd=worktree] [deps=A,B] [items=N]`, and `research campaign run ID`. Runs start
+when their resource has a free slot (`research campaign resource NAME kind=local|ssh slots=N host=... workdir=...`), detached,
+and are never dropped or killed for their time: a stall is said, `research campaign stop ID` ends one. The command writes its
+result as JSON to the file in `$CHATROOM_RESULT` (`{"metric": x, "items": [...]}`); `research campaign decide ID` gives
+the outcome with its error. Give each worker its experiments (`research campaign assign ID NAME`): its card is
+`research campaign brief ID`, rewritten at each event, the first thing to read after a compaction. `STATO.md`, `TABLE.md`
+and `TABLE.csv` in `ROOM/research/campaign/` are written by the kernel; `research campaign hours` and `check` before the
+long runs; `research campaign drain on` before an update. The relay runs the scheduler and wakes you when a run ends,
+stalls or an experiment is decided.

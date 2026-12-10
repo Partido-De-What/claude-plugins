@@ -1,0 +1,75 @@
+# chatroom 1.5
+
+## Why this release
+
+I am about to run a research campaign of about 180 experiments on a merged model: probes of minutes on a GTX 1080, trainings
+of tens of hours on a Blackwell, each with its own question and threshold. The research room was built for something else:
+one file improved against one evaluator, runs of at most 48 hours, artifacts pruned after ten runs, a queue that dropped what
+waited too long, similar ideas refused. Any of these would have cut an experiment or forced it into a shape it does not have.
+
+At the same time four reports came in from rooms I ran this month (a three day room with 1,250 messages, two rooms of the
+video desk, a speed room, a council of ten free models), 66 problems in all. I checked each one against the code before
+touching it, and a Sonnet checked my work after each part. This release is both: the bugs of the rooms, and a research room
+that can carry a campaign.
+
+## The campaign
+
+A research room can now hold a campaign: `chat.py research campaign ...`, in `scripts/campaign.py`.
+
+- **From my table.** `campaign import TABLE.md` reads every Markdown table with an id and an idea column. Each row becomes
+  an experiment with its level, area, resource, planned hours and decision. Columns it does not know are kept as they are,
+  and the tables it leaves out are named. A cell that names no machine takes the one of the row it points to ("come 0.1")
+  or of its level. My real table gives 177 experiments, each with a resource.
+- **Pre-registered.** `campaign prereg ID metric=... direction=min|max threshold=... command=... resource=...` seals what
+  will judge the experiment. After a run, changing how it is judged needs a reason, kept with the before and the after.
+- **Runs that are never cut.** `campaign run ID` queues a run. It starts when its resource has a free slot, detached, and
+  it outlives the caller, the app and a restart. A run is never dropped from the queue and never killed for its time: a log
+  that stops moving is said to the lead, and only the lead stops it.
+- **Two machines.** A resource is local (`gtx1080`, `cpu`) or SSH (`kind=ssh host=... workdir=...`): the run starts on the
+  host with nohup, its result comes home, its checkpoints stay there, since my line is slow.
+- **Tracked in git.** An experiment that runs code of its own gets a branch `research/<tag>/exp-<id>` in a worktree,
+  with a commit and a tag at each run. Every run keeps its commit, seed, command, data hashes and GPU in `env.json`.
+- **Decided by numbers.** `campaign decide ID` compares the result with the threshold. With per-item values the 95%
+  interval decides: all of it past the threshold passes, all of it before fails, across it is inconclusive. `OUTCOME.md`
+  carries the command that recomputes the outcome from the files alone.
+- **Written by the kernel.** `STATO.md`, `TABLE.md`, `TABLE.csv` and each experiment's `BRIEF.md` are rewritten at each
+  event, so an agent that was compacted reads its brief and goes on. Dependencies open an experiment only when what it
+  needs is decided. `campaign hours` compares planned and used hours per level and resource, `campaign check` looks at
+  everything before the first hour of GPU.
+
+## The research kernel
+
+Its limits are now in the contract, set by the lead with `research amend --policy key=value` and logged. By default
+artifacts are never pruned and a queued run is never dropped. `research wait` waits as long as the run takes and the log
+is read from its tail. Similar ideas, the idea rules, the crash pause and the attempts without evidence can be turned off for
+planned sweeps. `keep` can be amended, and the clean before each run writes down what it removes. A second attempt in the
+queue no longer replaces the first, a live run near the best is no longer killed by its own relay, and `research drain`
+lets the runs going finish before an update.
+
+## The bugs of the rooms
+
+- **Locks.** A lock renews while its holder works, the next in queue confirms within three minutes, the old holder is
+  told, a late release is no refusal, a living `--pid` keeps its lock.
+- **The relay.** It ends on the command to start it again, never shows again what the lead had, finds lines with accents
+  (nine came twice), cuts at a word, and counts only real questions.
+- **False CHECKs.** No more "stuck in a loop" for an agent that posts fine, one "file changed" per task and file, no "does
+  nothing" for an agent with a heavy job or a declared wait. On the 1,250 message room the checks that wake the lead drop
+  by a quarter.
+- **Agents that left.** Who voted stays while its PLAN is open, `config resident=` keeps a reviewer, long waits are held
+  for hours (`long_wait_hours`), `gone.json` always says why, the report is asked again only after new work, the hold sits
+  at 420 s under the watchdog.
+- **Posts and tasks.** A crossed post is held only by a question or an order, refused idles and statuses keep their text,
+  `task later`, `task open`, `task reassign`, `chat.py decide`, help per command and without a room, a mistyped command of
+  the lead is refused instead of posted.
+- **Accents and roster.** Every hook reads its input as UTF-8 (the "profonditÃ " of a final report), and a relaunched agent
+  takes the roster place of one that left.
+- **Spawn.** The council asks my own priority first (`spawn priority set "1: model=vote, ...; 2: ..."`), a stream keeps its
+  partial, an HTML error page closes the host, `--ids` takes several hosts, the catalog keeps sizes apart (`gpt-oss:20b`
+  and `:120b`) and joins a name without sizes to its model.
+- **The rest.** Every test removes its temporary folder, `doctor --room` says what to start again after a restart, and the
+  MCP server starts in 0.45 s instead of 3.6.
+
+## What I did not do
+
+The kernel's own long runs still die with their caller: the campaign is the place for runs of days. The 165 folders the old
+tests left in my temp folder are still there, I want to look at them before deleting.
