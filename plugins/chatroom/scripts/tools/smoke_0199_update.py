@@ -15,7 +15,7 @@ from pathlib import Path
 SCRIPTS = Path(os.environ.get('CHATROOM_SCRIPTS') or Path(__file__).resolve().parent.parent)
 PLUGIN = SCRIPTS.parent
 TMP = Path(tempfile.mkdtemp(prefix='smoke0199u_'))
-atexit.register(shutil.rmtree, TMP, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
+atexit.register(__import__('_cleanup').rmtree, TMP)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 CFG = TMP / 'claude'
 ENV = {**os.environ, 'CLAUDE_CONFIG_DIR': str(CFG), 'HOME': str(TMP), 'USERPROFILE': str(TMP), 'CHATROOM_RELAUNCHED': '1', 'PYTHONUTF8': '1'}
 fails = 0

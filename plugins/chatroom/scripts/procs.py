@@ -154,7 +154,7 @@ def scan():
     else:
         cmd = ['ps', '-eo', 'pid=,ppid=,args=']
     try:
-        got = subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout
+        got = subprocess.run(cmd, capture_output=True, timeout=60).stdout.decode('utf-8', errors='replace')   # a command line with an accent broke the scan
     except (OSError, subprocess.TimeoutExpired):
         return []
     rows = []

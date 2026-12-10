@@ -38,7 +38,7 @@ def out(fn, *a, **k):
 
 def new_room(**extra):
     d = Path(tempfile.mkdtemp(prefix='room136_'))
-    atexit.register(shutil.rmtree, d, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
+    atexit.register(__import__('_cleanup').rmtree, d)   # 1.4.3 I1: the folder goes at the end, also when the test fails
     (d / 'config.json').write_text(json.dumps({'user_name': 'USER', 'self_names': ['LEAD'], 'participants': ['A', 'B', 'C'], 'lang': 'en', **extra}))
     chat.use('en')
     return chat.Room(d)

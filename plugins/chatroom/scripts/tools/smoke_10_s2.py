@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 base = Path(tempfile.mkdtemp(prefix='s2_'))
-atexit.register(shutil.rmtree, base, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
+atexit.register(__import__('_cleanup').rmtree, base)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(base / 'c')
 (base / 'c' / 'chatroom').mkdir(parents=True)
 room = base / 'room'

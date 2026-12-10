@@ -13,7 +13,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 BASE = Path(tempfile.mkdtemp(prefix='smoke143fg_'))
-atexit.register(shutil.rmtree, BASE, True)
+atexit.register(__import__('_cleanup').rmtree, BASE)
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

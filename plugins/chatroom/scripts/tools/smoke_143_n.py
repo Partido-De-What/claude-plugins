@@ -15,7 +15,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 BASE = Path(tempfile.mkdtemp(prefix='smoke143n_'))
-atexit.register(shutil.rmtree, BASE, True)
+atexit.register(__import__('_cleanup').rmtree, BASE)
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 os.environ.pop('CHATROOM_DIR', None)
@@ -65,7 +65,7 @@ TABLE = """Autore: test.
 
 | # | Idea o test | Area | Training | Hardware | Cosa decide | Proposta da (voto) | Fonte chiave | Rif. |
 |---|---|---|---|---|---|---|---|---|
-| 1.1 | **Prova d'impianto** | loop | adattatori | 1080, conferma 2-3 h Blackwell | se l'allineamento allena il loop | Adrian | NoT | E1 |
+| 1.1 | **Prova d'impianto** | loop | adattatori | 1080, conferma 2-3 h Blackwell | se l'allineamento allena il loop | the user | NoT | E1 |
 
 ## Idee scartate
 
@@ -206,4 +206,4 @@ ok('MCP research action=campaign args="brief 0.2"', not err and 'Pre-registratio
 ok('N2 an interval across the threshold is inconclusive', campaign.decide_values([-0.04, -0.06, -0.05, -0.07, -0.03], -0.05, 'min')[0] == 'inconclusive')
 
 print(f'\n{fails} FAIL' if fails else '\nall ok')
-sys.exit(1 if fails else 0)
+sys.exit(1 if fails else 0

@@ -13,7 +13,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 BASE = Path(tempfile.mkdtemp(prefix='smoke143bc_'))
-atexit.register(shutil.rmtree, BASE, True)
+atexit.register(__import__('_cleanup').rmtree, BASE)
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 os.environ['CHATROOM_NO_CLOSE_EXIT'] = '1'
@@ -168,7 +168,7 @@ ok('C2 a later task declares the file: no CHECK', not [k for k, _ in chat.failur
 # C3: empty turns on purpose: a declared wait, a kernel run, a heavy job
 room = new_room('busy')
 r = chat.Room(room)
-run(room, 'post', '--as', 'A', '--status', stdin="60%: render pronto, aspetto la scelta di Adrian")
+run(room, 'post', '--as', 'A', '--status', stdin="60%: render pronto, aspetto la scelta dell'utente")
 ok('C3 a status that says it waits: busy (wait)', chat.busy_elsewhere(r, 'A') == 'wait')
 (room / 'research').mkdir()
 (room / 'research' / 'queue.json').write_text(json.dumps([{'by': 'B', 'desc': 'run'}]), encoding='utf-8')
@@ -196,4 +196,4 @@ run(room, 'post', '--as', 'B', stdin='I read A first, here is mine: TREND.md')
 ok('C5 a room without plans gets no echo CHECK', not [k for k, _ in chat.failures(chat.Room(room)) if k.startswith('echo:')])
 
 print(f'\n{fails} FAIL' if fails else '\nall ok')
-sys.exit(1 if fails else 0)
+sys.exit(1 if fails else 0

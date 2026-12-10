@@ -13,7 +13,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10p2_'))
-atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
+atexit.register(__import__('_cleanup').rmtree, BASE)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)
@@ -46,9 +46,9 @@ room.mkdir()
 (room / 'config.json').write_text(json.dumps({'participants': ['A', 'B'], 'self_names': ['LEAD'], 'user_name': 'USER'}), encoding='utf-8')
 r = chat.Room(room)
 post('hello first')
-r.append('B', '@A first thing for you')
+r.append('B', '@A first thing for you: is it right?')   # 1.4.3 E1: a question holds a crossed post
 c1, o1 = post('draft ONE')
-r.append('B', '@A second thing for you')
+r.append('B', '@A second thing for you: which one?')
 c2, o2 = post('draft TWO')
 ok('R P2 two crossed posts were both refused', c1 != 0 and c2 != 0, (c1, c2, o1, o2))
 path1 = re.search(r'kept in (\S+?):? post', o1) or re.search(r'kept in (\S+)', o1)

@@ -18,7 +18,7 @@ from pathlib import Path
 HERE = Path(os.environ.get('SMOKE_SCRIPTS') or Path(__file__).resolve().parent.parent)
 sys.path.insert(0, str(HERE))
 CFG = tempfile.mkdtemp(prefix='s14ctx_')
-atexit.register(shutil.rmtree, CFG, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
+atexit.register(__import__('_cleanup').rmtree, CFG)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = CFG
 os.environ['HOME'] = os.environ['USERPROFILE'] = CFG
 import chat  # noqa: E402

@@ -12,7 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199man_'))
-atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
+atexit.register(__import__('_cleanup').rmtree, BASE)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 C = BASE / 'claude'
 os.environ['CLAUDE_CONFIG_DIR'] = str(C)
 os.environ['HOME'] = os.environ['USERPROFILE'] = str(BASE / 'home')

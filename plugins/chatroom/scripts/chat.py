@@ -719,6 +719,17 @@ def turn_state(room, items, k, gone, roster):
     return ('held' if ended else 'waiting') if room.in_wait(k) else 'stopped' if ended else 'working'
 
 
+def free_port(start=8765):
+    """M5: the first port from 8765 nobody listens on (Windows lets two servers bind the same port without an error)"""
+    import socket
+    for port in range(start, start + 40):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.2)
+            if s.connect_ex(('127.0.0.1', port)) != 0:
+                return port
+    return start
+
+
 def resume_plan(room):
     """I3: after the app or the PC restarted: what of this room is down (its relay, its viewer, its agents, its research) and
     the exact command for each. After a restart relays, viewer and agents were dead and nothing said what to start again"""
@@ -731,11 +742,16 @@ def resume_plan(room):
     if relay_down(room):
         out.append(say('chat.say.resume.relay', cmd=relay_command(room, lead)))
     if not any(e.get('kind') == 'serve' and e.get('room') and Path(e['room']).resolve() == here for e in procs.running()):
-        out.append(say('chat.say.resume.viewer', cmd=f'python "{chat_py}" serve --room "{here.as_posix()}" --port 8765'))
+        out.append(say('chat.say.resume.viewer', cmd=f'python "{chat_py}" serve --room "{here.as_posix()}" --port {free_port()}'))
     board = Board(room).load()
     for k, aid in roster.items():
         state = turn_state(room, items, k, gone, roster)
-        if state in ('stopped', 'closed') and not is_shut(room, items):
+        f = agent_file(aid)
+        try:
+            still = f is not None and time.time() - f.stat().st_mtime > 1800 and not room.in_wait(k)   # M4: killed mid-turn by a restart
+        except OSError:
+            still = False
+        if (state in ('stopped', 'closed') or (state == 'working' and still)) and not is_shut(room, items):
             mine = [t['id'] for t in board['tasks'] if t['owner'] == k and t['state'] == 'taken']
             out.append(say('chat.say.resume.agent', k=k, aid=aid, ids=', '.join(mine) or '-'))
     if (room.dir / 'research' / 'state.json').is_file():

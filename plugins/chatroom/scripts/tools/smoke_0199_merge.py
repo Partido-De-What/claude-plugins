@@ -14,7 +14,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 TMP = Path(tempfile.mkdtemp(prefix='smoke0199merge_'))
-atexit.register(shutil.rmtree, TMP, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
+atexit.register(__import__('_cleanup').rmtree, TMP)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(TMP / 'claude')
 os.environ['HOME'] = os.environ['USERPROFILE'] = str(TMP)
 sys.path.insert(0, SCRIPTS)
@@ -367,7 +367,7 @@ uvenv = (TMP / 'uvenv.txt').read_text(encoding='utf-8')
 ok('launcher: uv gets the environment folder of chat.py (not a .venv inside the plugin, which an update leaves behind)', Path(uvenv) == cfg / 'chatroom' / 'env', uvenv)
 new = install_at('0.19.9')                                                   # the update: installed_plugins.json now names the new folder
 rc, args, err = launch()
-ok('launcher: after an update the same registration starts the new version', rc == 7 and args and args[4] == str(new) and args[-2] == str(new / 'scripts' / 'chat.py'), (rc, args, err))
+ok('launcher: after an update the same registration starts the new version', rc == 7 and args and args[args.index('--project') + 1] == str(new) and args[-2] == str(new / 'scripts' / 'chat.py'), (rc, args, err))
 inst.unlink()
 rc, args, err = launch()
 ok('launcher: plugin not installed: a clear line on stderr, exit 1, no traceback', rc == 1 and 'not installed' in err and 'Traceback' not in err, (rc, err))
