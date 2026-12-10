@@ -24,6 +24,7 @@ POLL = 2
 ROOM_IDLE = 6 * 3600           # a room whose chat has not moved for six hours holds nobody
 REASON_MAX = 6000              # characters of messages in a reason; past it the agent reads the rest
 REPORT_MIN = 200               # last words shorter than this are not a report ("waiting for CLOSED")
+REPORT_AGAIN = 10              # messages of new work after which a report is asked again (or a task done since the last one)
 HANDBACK_MAX = 2               # reports put off at most this often: the third goes through (a room never closed kept them forever)
 EMPTY_MAX = 3                  # turns in a row with nothing new: then it reports and goes (an idle woken every 9 minutes for hours)
 TASK_EMPTY_MAX = 12            # the same for an agent that holds a task: its job may take hours, not for ever (12 turns of 9 minutes, 1 h 50 min)
@@ -97,38 +98,59 @@ def research_role(room, name):
     return bool(worker) or any(name in (who or []) for who in (c.get('roles') or {}).values())
 
 
+def resident(room, name):
+    """D1: `config resident=NAME,NAME|all`: an agent whose job comes back by itself (a reviewer of each commit, a verifier) stays
+    while the room is open, with nothing in hand (REVISORE left the room again and again between two commits)"""
+    res = str(room.config().get('resident') or '').strip()
+    return res == 'all' or name in [x.strip() for x in res.split(',') if x.strip()]
+
+
+def plan_open(room):
+    """D1: a PLAN was posted and no CLOSED came after it, in a room that debates (not one of deliveries): who voted waits for
+    the closing or a new version (STRATI and MOTORE left before the CLOSED of their room)"""
+    import chat
+    if chat.brief(room).get('mode') == 'deliveries':
+        return False
+    items = room.messages()
+    plan = max((m['n'] for m in items if not m.get('kind') and chat.plan_version(m.get('text', '')) is not None), default=0)
+    return bool(plan) and not chat.is_shut(room, items)
+
+
 def waits(room, name):
-    """why this agent has to stay: it declared an idle (it waits for someone), holds a task, or has a run queued or going.
-    '' when it has none: its work is finished, it reports and goes, and nothing keeps it. A shared lock it holds or queues
-    for counts too: its turn comes with a tag, and it needs no turn before that"""
+    """why this agent has to stay: it declared an idle (it waits for someone), holds a task, has a run or a heavy job queued or
+    going, holds a lock, has a research role, is resident, or a PLAN it took part in is still open. '' when it has none: its
+    work is finished, it reports and goes, and nothing keeps it"""
     import chat
     if chat.is_paused(room):                              # the user stopped the room: nobody goes, nobody reports, until resume
         return 'pause'
     if device_hold(room, name):
         return 'hold'
-    if room.idle_entry(name, room.messages()):
-        return 'idle'
+    busy = chat.busy_elsewhere(room, name)            # a heavy job of its own, a kernel run of its own, or a declared wait
+    if busy in ('heavy', 'run'):
+        return busy
+    idle = room.idle_entry(name, room.messages())
+    if idle:
+        return 'external' if idle.get('external') else 'idle'   # D1: waiting for a run or a download outside the room: no turn cap
     if chat.waits_for_lead(room, only=name):          # B4: "I wait for your ok" without --idle: it stays until the lead answers
         return 'lead'
     if any(t.get('owner') == name and t['state'] == 'taken' for t in chat.Board(room).load()['tasks']):
         return 'task'
     if chat.Locks(room).involves(name):
         return 'lock'
-    d = room.dir / 'research'
-    try:
-        if any(x.get('by') == name for x in json.loads((d / 'queue.json').read_text(encoding='utf-8'))):
-            return 'run'
-    except (OSError, ValueError):
-        pass
-    try:
-        if (json.loads((d / 'state.json').read_text(encoding='utf-8')).get('pending') or {}).get('by') == name:
-            return 'run'
-    except (OSError, ValueError):
-        pass
-    return 'role' if research_role(room, name) else ''
+    if research_role(room, name):
+        return 'role'
+    if resident(room, name):
+        return 'resident'
+    if name in room.config().get('participants', []) and plan_open(room):
+        return 'plan'
+    return 'wait' if busy == 'wait' else ''
 
 
-END_RE = re.compile(r'(?im)^\W*END\s*:\s*(completed|partial|blocked|error)\b(.*)$')
+NO_CAP = ('run', 'hold', 'pause', 'heavy', 'external', 'role', 'resident')   # D1, R8: work that can take hours: no limit of empty turns
+LONG_CAP = ('task', 'lead', 'plan', 'wait', 'lock')                            # TASK_EMPTY_MAX turns; a plain idle: EMPTY_MAX
+
+
+END_RE = re.compile(r'(?im)^\W*END\s*:\s*(completed|delivered|partial|blocked|error)\b(.*)$')   # D5: delivered = done with the limits it names; partial = not finished
 
 
 def keep_report(room, name, inp):
@@ -163,20 +185,18 @@ def handback(ev):
         return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                                        'permissionDecisionReason': chat.say('chat.say.hold.add_end')}}
     why = waits(room, name)
-    if closed(room) or done_closing(room, name) or chat.voted_latest(room, name) or gone_now(room, name):   # D3: the hold let it go: its report goes through
+    if closed(room) or done_closing(room, name) or gone_now(room, name) \
+            or (chat.voted_latest(room, name) and why not in ('plan', 'resident')):   # D3: the hold let it go: its report goes through (D1: not while its PLAN is open)
         return None
     if not why:
-        left(room, name)
+        left(room, name, 'done')
         return None
-    if bump(room, f'handback_{name}') > HANDBACK_MAX:
+    if why not in NO_CAP and bump(room, f'handback_{name}') > HANDBACK_MAX:   # a room never closed kept reports forever; long work and residents stay
         return None
     chat.use(room.config().get('lang'))
     chat.note_event(room, 'hold', 'report_put_off', name, detail=why)
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
-                                   'permissionDecisionReason': chat.say('chat.say.hold.report_later', why={
-                                       'idle': chat.say('chat.say.hold.why_idle'), 'task': chat.say('chat.say.hold.why_task'),
-                                       'run': chat.say('chat.say.hold.why_run'), 'hold': chat.say('chat.say.hold.why_hold'), 'pause': chat.say('chat.say.hold.why_pause'),
-                                       'lock': chat.say('chat.say.hold.why_lock'), 'lead': chat.say('chat.say.hold.why_lead'), 'role': chat.say('chat.say.hold.why_role')}[why])}}
+                                   'permissionDecisionReason': chat.say('chat.say.hold.report_later', why=chat.say(f'chat.say.hold.why_{why}'))}}
 
 
 def running_procs(room, name):
@@ -199,7 +219,13 @@ def running_procs(room, name):
                 pass
     except OSError:
         return []
-    return [q['cmd'][:120] for q in agent.procs.values() if q['state'] == 'running'][:6]
+    def seen(q):                                       # D7: the transcript knows a task id, not an OS pid: its output file says if it still moves
+        try:
+            idle = time.time() - Path(q['out']).stat().st_mtime if q.get('out') else None
+        except OSError:
+            return ' (output gone: probably ended)'
+        return f' (no output for {int(idle // 60)} min: maybe ended)' if idle and idle > 1800 else ''
+    return [q['cmd'][:120] + seen(q) for q in agent.procs.values() if q['state'] == 'running'][:6]
 
 
 def left(room, name, why=''):
@@ -218,9 +244,9 @@ def left(room, name, why=''):
         chat.write_atomic(room.dir / 'gone.json', json.dumps(got))
         chat.write_atomic(room.dir / f'letgo_{name}.json', json.dumps({'n': got[name]['n'], 'aid': got[name]['aid'], 'cur': room.cursor(name)}))   # gone.json goes at its next command: this stays for its report turn
         chat.release_all(room, name)                     # idea 4: what it held goes back to the others
-        if got[name]['tasks'] or got[name]['procs'] or why not in ('', 'idle'):   # B3: nothing in hand, or only waiting: its job is done, no event, no lesson
+        if got[name]['tasks'] or got[name]['procs'] or why not in ('', 'done', 'idle', 'cap:idle'):   # B3: nothing in hand, or only waiting: its job is done, no event, no lesson
             chat.note_event(room, 'hold', 'left', name, ','.join(got[name]['tasks']), why or 'nothing in hand')
-        elif why == 'idle':                              # D4: an idle agent nobody needed goes: a fact of the room, not a fault
+        elif why in ('idle', 'cap:idle'):                # D4: an idle agent nobody needed goes: a fact of the room, not a fault
             chat.note_event(room, 'flow', 'left_idle', name)
     except (OSError, ValueError, KeyError):
         pass
@@ -309,8 +335,10 @@ def report(room, name):
     words = last_words(room, name)
     n = max((m['n'] for m in room.messages() if m['from'] == name), default=0)
     try:
-        asked = mark.read_text().strip() == str(n)      # asked once for each stretch of silence: 0.19.0 asked once for the room, and the 2nd and 3rd exit of an agent went without a report
-    except OSError:
+        was, at = int(mark.read_text().strip() or 0), mark.stat().st_mtime
+        new_work = any(t.get('owner') == name and t['state'] == 'done' and t.get('ts', 0) > at for t in chat.Board(room).load()['tasks'])
+        asked = was == n or (n - was < REPORT_AGAIN and not new_work)   # D1: asked again only after new work (a task done, or REPORT_AGAIN messages): reports came twice
+    except (OSError, ValueError):
         asked = False
     if words is None or len(words) >= REPORT_MIN or asked:
         return None
@@ -390,7 +418,7 @@ def _hold(room, aid, key, name, end, wait, poll):
             return report(room, name)
         why = waits(room, name)
         if not new and (not why or done_closing(room, name)):   # nothing it waits for: its work is done, it goes
-            left(room, name, why)
+            left(room, name, why or 'done')               # D3: gone.json always says why ('done': nothing left in hand)
             return report(room, name)
         if new:
             bump(room, f'empty_{name}', reset=True)
@@ -401,11 +429,11 @@ def _hold(room, aid, key, name, end, wait, poll):
                 pass
             return {'decision': 'block', 'reason': reason(room, name, new)}
         if time.time() >= end:
-            cap = None if why in ('run', 'hold', 'pause') else (chat.settings()['task_empty_max'] or TASK_EMPTY_MAX) if why in ('task', 'lead', 'role') else EMPTY_MAX   # a queued run of the kernel wakes it; a task holder stays longer (B1: it left with T6 "in corso"), and when it goes gone.json names its tasks and the relay tells the lead; the rest goes
+            cap = None if why in NO_CAP else (chat.settings()['task_empty_max'] or TASK_EMPTY_MAX) if why in LONG_CAP else EMPTY_MAX   # a queued run of the kernel wakes it; a task holder stays longer (B1: it left with T6 "in corso"), and when it goes gone.json names its tasks and the relay tells the lead; the rest goes
             if why in ('idle', 'lead') and demo_kept(room):
                 cap = None
             if cap and bump(room, f'empty_{name}') > cap:
-                left(room, name, why)
+                left(room, name, f'cap:{why}')            # D3: it reached its limit of empty turns while it still waited
                 return report(room, name)
             chat.use(room.config().get('lang'))
             if why == 'pause':
@@ -424,7 +452,7 @@ def stopped(ev):
         import chat
         room = chat.Room(key)
         chat.use(room.config().get('lang'))
-        left(room, name)
+        left(room, name, 'taskstop')
 
 
 def main():

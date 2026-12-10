@@ -57,6 +57,7 @@ ok('R1 relay of LEAD2 delivers a message of LEAD', 'YAK' in o2, o2)
 ok('R1 relay of LEAD2 skips its own message', 'ZEBRA' not in o2, o2)
 ok('R1 relay of LEAD2 wakes on a tag to LEAD2', 'question for the second lead' in o2, o2)
 # without --as and with two leads: the relay speaks for the first lead only, says so, and still delivers the other lead
+(room / 'delivered_LEAD.txt').unlink(missing_ok=True)   # 1.4.3 B2: what LEAD's own relay handed is not shown again; here the relay without --as starts fresh
 o3 = relay(room, None)
 ok('R1 no --as, two leads: the relay says to pass --as', '--as' in o3 and 'LEAD ' in o3, o3)
 ok('R1 no --as, two leads: the second lead is delivered', 'ZEBRA' in o3, o3)

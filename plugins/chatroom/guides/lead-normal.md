@@ -39,7 +39,7 @@ and one reviewer: propose that. A team of 3 is the default, 5 at most; every age
    config and generate again (identical prompts also keep the prompt cache warm).
 7. Roster: with the chatroom mod it writes itself; otherwise `roster A=<id> B=<id>` as soon as the spawns return.
    From then on talk to the agents in the room (`@NAME`), not with SendMessage: a stopped agent is held by the room's
-   hook, and a SendMessage reaches it only when the hold ends (up to 9 minutes). Steps of your own that must reach every
+   hook, and a SendMessage reaches it only when the hold ends (up to 7 minutes). Steps of your own that must reach every
    agent (a style, a rule) go in the brief, or right after the spawn, before they first go idle.
 8. Relay: `alerts --as LEAD --follow --messages` under Monitor (longest timeout, re-armed when it ends) in Claude Code; in Codex a
    loop of `wait_agent` ~60 s + `alerts --messages`. Without the relay nobody delivers the user's messages.
@@ -69,7 +69,7 @@ and one reviewer: propose that. A team of 3 is the default, 5 at most; every age
    at each wake and wakes you only when it prints something. An agent that leaves releases its locks, its places in the
    queues and its device hold by itself; the same refusal three times in a row to one agent comes to you as a CHECK; an
    agent that reads fifteen files in a row without a change or a message is told to note what it found and go on. Each final report starts
-   with `END: completed|partial|blocked|error; files: ...; gaps: ...`, and `close-steps` lists them. `rotate` gives the
+   with `END: completed|delivered|partial|blocked|error; files: ...; gaps: ...` (delivered: done with limits it names; partial: not finished), and `close-steps` lists them. `rotate` gives the
    fresh agent the last eight messages that concern it.
    `init` checks whether a newer chatroom is out: if so it stops and the user chooses, update or `--skip-update`. A state in
    the notebook has fixed parts (`notebook --state` alone lists them). Lessons that reach the prompts share a budget of

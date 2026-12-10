@@ -171,7 +171,7 @@ sys.stderr.reconfigure(encoding='utf-8')            # sys.exit messages go to st
 
 PALETTE = ['#1fa855', '#027eb5', '#d9730d', '#8e44ad', '#c0392b', '#16a085', '#b7950b', '#6c5ce7', '#e84393', '#0984e3']
 LOOK_KEYS = {'title': str, 'subtitle': str, 'icon': str, 'accent': str, 'theme': str, 'wallpaper': str, 'lang': str,
-             'heartbeat': int, 'lead_pace': int, 'lead_pace_runs': int, 'topic_profile': str, 'lead_pace_start': int, 'lead_warmup': int, 'lead_info_max': int, 'user_name': str, 'topic': str, 'budget_calls': int, 'closing_gate': int, 'compress': int, 'guard': str,
+             'heartbeat': int, 'lead_pace': int, 'lead_pace_runs': int, 'topic_profile': str, 'lead_pace_start': int, 'lead_warmup': int, 'lead_info_max': int, 'resident': str, 'user_name': str, 'topic': str, 'budget_calls': int, 'closing_gate': int, 'compress': int, 'guard': str,
              'cache_ttl': str, 'thumbs': int, 'vision': int, 'idlefree': str, 'demo': str, 'rtk': str,
              'spawn_budget': int, 'spawn_context': str}
 CHOICES = {'theme': ('auto', 'light', 'dark'), 'wallpaper': ('dots', 'plain', 'grid'), 'lang': ('en', 'it'), 'guard': ('on', 'off'), 'cache_ttl': ('5m', '1h'), 'idlefree': ('on', 'off'),
@@ -933,13 +933,20 @@ def redeliver_missed(room, name):
     return bool(again)
 
 
+def warn_gone(room, author, n, text, items=None):
+    """a tag for one that ended: neither the mod nor an idle line reaches it, and its author is told (D4: also for a status, an
+    idle, a finding or a --no-ping post, which never reach print_alert)"""
+    items = room.messages() if items is None else items
+    for k, aid in room.roster().items():
+        if k != author and tags(text, k) and gone_agent(room, k, items):
+            print(say('chat.say.print_alert.gone_tagged', k=k, n=n, aid=aid))
+
+
 def print_alert(room, author, n, text, images=()):
     """the ping the author must send: everyone not idle, plus the idle ones this message wakes"""
     items = room.messages()
     users = room.user_names()
-    for k, aid in room.roster().items():              # a tag for one that ended: neither the mod nor an idle line reaches it
-        if k != author and tags(text, k) and gone_agent(room, k, items):
-            print(say('chat.say.print_alert.gone_tagged', k=k, n=n, aid=aid))
+    warn_gone(room, author, n, text, items)
     others = {k: v for k, v in room.roster().items() if k != author}
     first = ' '.join(text.split())[:140 if author in users else 60] + (f' [+{len(images)} image(s)]' if images else '')   # an agent's ALERT: short, the chat has the rest
     if not others:
@@ -2006,7 +2013,8 @@ def cmd_post(room, a, text=None):
         if not text:
             sys.exit(say('chat.err.cmd_post.error_a_finding_needs'))
         n = room.append(a.name, '💡 ' + text, 'finding')
-        return print(say('chat.say.cmd_post.posted_a_finding_everyone', n=n))
+        print(say('chat.say.cmd_post.posted_a_finding_everyone', n=n))
+        return warn_gone(room, a.name, n, text)
     if a.reply:                                       # a reply: it names the message and tags its author, so they get the ping
         to = next((m for m in room.messages() if m['n'] == a.reply), None)
         if not to:
@@ -2128,6 +2136,8 @@ def cmd_post(room, a, text=None):
             print(say('chat.say.cmd_post.relay_off', cmd=relay_command(room, a.name)))
             mark.write_text(str(time.time()))
     print(say('chat.say.posted_at', n=n, time=time.strftime('%H:%M:%S')) + (say('chat.say.posted_images', images=len(images)) if images else ''))
+    if kind or getattr(a, 'no_ping', False):          # D4: print_alert says it for the other posts
+        warn_gone(room, a.name, n, text)
     if not kind:
         for f in (room.dir / 'drafts').glob(f'{a.name}.*') if (room.dir / 'drafts').is_dir() else ():
             if f.read_text(encoding='utf-8', errors='replace') == text:
@@ -3983,7 +3993,7 @@ def failures(room, now=None):
                 out.append((f'lead:{k}:{n}:{int(minutes) // 30}', say('chat.check.waits_lead', k=k, n=n, minutes=int(minutes), text=text)))
         for k, got in read_json(room.dir / 'gone.json', {}).items():    # hold.py: it left with the room open, and says what it still held
             n, why, held, procs = (got.get('n', 0), got.get('why', ''), got.get('tasks', []), got.get('procs', [])) if isinstance(got, dict) else (got, '', [], [])   # 0.19.0 wrote the number only
-            if isinstance(got, dict) and not held and not procs and why in ('', 'idle'):
+            if isinstance(got, dict) and not held and not procs and why in ('', 'idle', 'done', 'cap:idle'):
                 continue                              # it finished or waited with nothing in hand: a normal end of turn, not a fall (a tag for it: gonetag)
             if k in active and max((m['n'] for m in items if m['from'] == k), default=0) <= n and not voted_latest(room, k, items) and not used_tools_since_gone(room, k):
                 text = (say('chat.check.gone_task', k=k, n=n, ids=', '.join(held)) if held else say('chat.check.gone_idle', k=k, n=n, why=why) if why
@@ -4161,7 +4171,7 @@ MCP_TOOLS = [
          'state': {'type': 'object', 'description': 'a structured status: task, step, pct, files, '
                                                                                    'blocked_by, next, needs, done, evidence, risks, '
                                                                                    'free_min (minutes you expect to wait still), waits_on (who you wait for: a name, or the lead), runs_pct (the percentage of your runs, when pct is your own work)'}}}},
-    {'name': 'chat_wait', 'description': 'Wait for someone to write (up to 110 s; while idle 270 s, 540 s with config cache_ttl=1h). focus=true (default): what '
+    {'name': 'chat_wait', 'description': 'Wait for someone to write (up to 110 s; while idle 270 s, 420 s with config cache_ttl=1h). focus=true (default): what '
                                          'arrives is shown as chat_read shows it.',
      'inputSchema': {'type': 'object', 'properties': {'timeout': {'type': 'integer'}, 'focus': {'type': 'boolean'},
                                                       'path': {'type': 'string', 'description': 'also wake when this file appears or changes'}}}},

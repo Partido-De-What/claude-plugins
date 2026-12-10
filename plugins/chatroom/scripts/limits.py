@@ -10,9 +10,9 @@ CACHE_5M, CACHE_1H = 300, 3600 # prompt cache lifetimes: subagents 5 minutes, ch
 
 WAIT_MAX = 110                 # a wait while working
 IDLE_WAIT = 270                # a wait while idle, 5-minute cache: a wake reads the cache instead of writing it again
-IDLE_WAIT_LONG = 540           # the same with the 1-hour cache: half the wakes
-HOLD_WAIT = 540                # the SubagentStop hook holds a stopped agent this long, then lets one short turn through
-HOLD_TIMEOUT = 590             # its timeout in hooks.json: the hook ends before the watchdog in every case
+IDLE_WAIT_LONG = 420           # the same with the 1-hour cache; 1.4.3 D2: 540 left 60 s to a turn's first token under the 600 s watchdog
+HOLD_WAIT = 420                # the SubagentStop hook holds a stopped agent this long, then lets one short turn through (D2: was 540)
+HOLD_TIMEOUT = 480             # its timeout in hooks.json: the hook ends before the watchdog in every case
 
 assert IDLE_WAIT + 10 < CACHE_5M
 assert IDLE_WAIT_LONG + 30 < SHELL_MAX and IDLE_WAIT_LONG < CACHE_1H

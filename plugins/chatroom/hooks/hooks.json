@@ -105,7 +105,7 @@
         "hooks": [
           {
             "type": "command",
-            "timeout": 590,
+            "timeout": 480,
             "command": "py=$(command -v python || command -v python3) && exec \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/hold.py\""
           }
         ]
