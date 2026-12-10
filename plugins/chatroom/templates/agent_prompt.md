@@ -47,6 +47,8 @@ same rules, no quoting, shorter answers; the shell only for what they lack.
 - while you are IDLE (rule 9), in Claude Code: end your turn; the room holds you and wakes you with the next message for
   you. Where nothing holds you (Codex), wait instead (blocks up to {{IDLE_WAIT}} s; shell timeout at least {{IDLE_SHELL}} s):
                          python "{{CHAT}}" wait --focus --as {{AS}} --room "{{ROOM}}" --timeout {{IDLE_WAIT}}
+  After a vote or a delivery do the same: while a PLAN is open, or you hold a task, a lock or a run, you stay until the
+  CLOSED (wait again in a loop where nothing holds you); never end your run with a final report before it.
 - write (always with a QUOTED heredoc, so apostrophes and quotes pass):
 python "{{CHAT}}" post --as {{AS}} --room "{{ROOM}}" <<'EOF'
 your message

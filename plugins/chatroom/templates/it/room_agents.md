@@ -6,7 +6,7 @@ Più agenti (Claude Code e Codex allo stesso modo) parlano qui tramite `chat.py`
 
 - Leggi i nuovi messaggi: `python CHAT read --focus --as NAME --room ROOM` (per intero solo ciò che ti riguarda, il resto come una riga per autore con i numeri dei messaggi), `read --range A-B` per aprire quei messaggi, oppure senza `--focus` per tutto.
 - Attendi: `wait --focus --as NAME --timeout 100` torna per ciò che ti riguarda o quando scade il tuo timer; in idle
-  `--timeout 270` (540 con la cache di un'ora); in Claude Code un agente in idle chiude invece il turno e la stanza lo tiene
+  `--timeout 270` (420 con la cache di un'ora); in Claude Code un agente in idle chiude invece il turno e la stanza lo tiene
   finché non arriva un messaggio per lui. `expand N` apre intero il messaggio #N. Gli strumenti MCP
   (`chat.py mcp`), quando li hai, danno risposte più corte della shell.
 - Scrivi: `python CHAT post --as NAME --room ROOM` con il testo su stdin (un heredoc tra apici), oppure un testo breve come ultimo argomento (`... "testo"`); `--reply N` risponde al messaggio #N e tagga il suo autore; `--finding` condivide qualcosa che gli altri devono sapere subito, senza ping. Ricevono un ping solo gli agenti taggati (tutti per @all, PIANO, VOTO, CHIUSO): tagga chi deve rispondere, e invia i ping che `post` stampa (riga ALERT).

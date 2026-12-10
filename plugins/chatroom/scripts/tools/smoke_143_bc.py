@@ -64,7 +64,7 @@ run(room, 'post', '--as', 'B', stdin='@LEAD second question for you?')
 c, o = run(room, 'alerts', '--as', 'LEAD', '--follow', '--messages', '--until-line', '--batch', '1', timeout=120)
 lines = [x for x in o.strip().splitlines() if x.strip()]
 ok('B1 the relay\'s last line is the command to start it again', lines and 'start the relay again now' in lines[-1] and '--until-line' in lines[-1], o[-600:])
-ok('B2 the line already delivered is not shown again, the new one is', f'#{n_first} ' not in o and 'second question' in o, o[-600:])
+ok('B2 the new line is shown (the delivered mark of the mod is no floor: it marks lines it only hinted at)', 'second question' in o, o[-600:])
 
 # B3: lead_saw recognizes a relay line with accents in the lead's transcript (raw UTF-8)
 room = new_room('saw')
@@ -98,6 +98,10 @@ ok('B5 a long WATCH line ends at a word with an ellipsis', w.endswith('…') and
 # B6: a '?' inside a command is no question
 ok('B6 "?f=" inside prose is no question', not chat.asks("l'OK è dato. La sintassi ?f= la ho riletta sulla fonte"))
 ok('B6 a question that ends a sentence is one', chat.asks('mi dai il via? Grazie'))
+for q in ('procedo con T7/T8?', 'sì/no?', 'va bene?!', 'quale dei due?…', 'lo vedi in https://x.com/a?', '**pronto?**'):
+    ok(f'B6 a real question: {q}', chat.asks(q))
+ok('B6 an acknowledgement that asks is no acknowledgement', not chat.is_ack('ricevuto, procedo con T7/T8?'))
+ok('B6 a code block with ? at a line end is no question', not chat.asks('ecco:\n```\nx = a ?\ny\n```\nfatto'))
 room = new_room('waits')
 run(room, 'post', '--as', 'A', stdin="@LEAD l'OK su cabb357 è già dato in #2. La sintassi ?f= la ho riletta: pronto a controllare subito dopo.")
 ok('B6 "aspettano te" does not count a report with "?f=" in it', not chat.waits_for_lead(chat.Room(room)), chat.waits_for_lead(chat.Room(room)))
@@ -107,14 +111,19 @@ room = new_room('resumed')
 r = chat.Room(room)
 r.update_roster(lambda ro: ro.update(A='abcdef0123456789a'))
 run(room, 'post', '--as', 'A', stdin='working on it, 30%', timeout=60)
-(room / 'gone.json').write_text(json.dumps({'A': {'n': r.messages()[-1]['n'], 'why': 'idle'}}), encoding='utf-8')
-ok('B7 gone right after it left', chat.gone_agent(r, 'A', r.messages()))
 ag = BASE / 'claude' / 'projects' / 'p' / 's' / 'subagents'
 ag.mkdir(parents=True, exist_ok=True)
-time.sleep(2.5)
 (ag / 'agent-abcdef0123456789a.jsonl').write_text('{}\n', encoding='utf-8')
 chat._AGENT_FILES.clear()
-ok('B7 its transcript moved after it left (resumed): not gone', not chat.gone_agent(r, 'A', r.messages()))
+(room / 'gone.json').write_text(json.dumps({'A': {'n': r.messages()[-1]['n'], 'why': 'idle', 'ts': time.time()}}), encoding='utf-8')
+(room / 'letgo_A.json').write_text(json.dumps({'n': r.messages()[-1]['n'], 'aid': 'abcdef0123456789a', 'cur': r.cursor('A')}), encoding='utf-8')
+ok('B7 gone right after it left, its report turn moving the transcript', chat.gone_agent(r, 'A', r.messages()))
+(room / 'gone.json').write_text(json.dumps({'A': {'n': r.messages()[-1]['n'], 'why': 'idle', 'ts': time.time() - 600}}), encoding='utf-8')
+ok('B7 its transcript moved long after it left (resumed): not gone', not chat.gone_agent(r, 'A', r.messages()))
+(room / 'gone.json').write_text(json.dumps({'A': {'n': r.messages()[-1]['n'], 'why': 'idle', 'ts': time.time() + 600}}), encoding='utf-8')
+run(room, 'post', '--as', 'LEAD', stdin='@A go on with T2')
+run(room, 'read', '--as', 'A')
+ok('B7 it read the room since it left (resumed): not gone', not chat.gone_agent(r, 'A', r.messages()))
 
 # C1: a post that went through ends a run of refusals; a crossed post never counts
 room = new_room('loops')
@@ -129,6 +138,14 @@ ok('C1 a post between: the run starts again, no loop', not chat.refusal_loops(ch
 for _ in range(4):
     add_event(room, kind='refusal', key='post:crossed', name='B', detail='crossed')
 ok('C1 crossed posts are never a loop', not any(k == 'B' for k, _, _ in chat.refusal_loops(chat.Room(room))))
+room = new_room('loops2')
+add_event(room, kind='refusal', key='task:done', name='A', detail='x')
+time.sleep(1.1)
+run(room, 'post', '--as', 'A', '--status', stdin='working, 40%')
+time.sleep(1.1)
+add_event(room, kind='refusal', key='task:done', name='A', detail='x')
+add_event(room, kind='refusal', key='task:done', name='A', detail='x')
+ok('C1 a status does not end a run of task:done refusals', any(k == 'A' and key == 'task:done' for k, key, _ in chat.refusal_loops(chat.Room(room))), chat.refusal_loops(chat.Room(room)))
 
 # C2: a changed file after done: said once, and not when a later task declares it
 room = new_room('changed')

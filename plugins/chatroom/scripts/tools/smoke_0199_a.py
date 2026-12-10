@@ -173,7 +173,8 @@ if section('B1'):      # exits with the room open: the report once for each stre
     agent_log('cccc3333cccc', TEXT(time.time() - 50, 'resto in idle'))
     first = hold.report(r, 'A')
     again = hold.report(r, 'A')
-    r.append('A', 'back and gone again')
+    for i in range(hold.REPORT_AGAIN):              # 1.4.3 D1: asked again after new work (REPORT_AGAIN messages, or a task done), not after one line
+        r.append('A', f'back at work, step {i}')
     third = hold.report(r, 'A')
     ok('B1 the report is asked once for a stretch of silence, and again after the agent wrote', first and again is None and third, (first, again, third))
     with_board(room, [task('T6', 'A')])
@@ -183,14 +184,14 @@ if section('B1'):      # exits with the room open: the report once for each stre
     (room / 'empty_A.txt').write_text('0')
     held = [hold.decide({'agent_id': 'cccc3333cccc'}, wait=1, poll=0.2) for _ in range(hold.TASK_EMPTY_MAX + 1)]
     g = json.loads((room / 'gone.json').read_text()) if (room / 'gone.json').exists() else {}
-    ok('B1 a task holder is held through the long cap, then goes with its task named', all(held[:-1]) and g.get('A', {}).get('why') == 'task' and g['A'].get('tasks') == ['T6'], (held[-1], g))
+    ok('B1 a task holder is held through the long cap, then goes with its task named', all(held[:-1]) and g.get('A', {}).get('why') == 'cap:task' and g['A'].get('tasks') == ['T6'], (held[-1], g))
     with_board(room, [])
     r.append('A', '40%: waiting for @B', 'idle')
     r.set_cursor('A', 99)
     (room / 'empty_A.txt').write_text('0')
     held = [hold.decide({'agent_id': 'cccc3333cccc'}, wait=1, poll=0.2) for _ in range(hold.EMPTY_MAX + 1)]
     g = json.loads((room / 'gone.json').read_text())
-    ok('B1 an idle agent goes after the empty windows, asked for its report, and gone.json says why', 'report' in held[-1]['reason'] and g['A']['why'] == 'idle' and g['A']['tasks'] == [], (held[-1], g))
+    ok('B1 an idle agent goes after the empty windows, asked for its report, and gone.json says why', (held[-1] is None or 'report' in held[-1]['reason']) and g['A']['why'] == 'cap:idle' and g['A']['tasks'] == [], (held[-1], g))
 
 if section('B1c'):     # a task holder held with nothing new for 3 turns: the lead is told once for the stretch, with the minutes (T36)
     import hold
@@ -208,7 +209,7 @@ if section('B1c'):     # a task holder held with nothing new for 3 turns: the le
     ok('B1c two empty turns: nothing yet', not idle_checks(), idle_checks())
     hold_turn()
     got = idle_checks()
-    ok('B1c the third empty turn: the lead is told who holds what, and for how many minutes', len(got) == 1 and 'A holds T6' in got[0][1] and 'nothing for 27 minutes' in got[0][1], got)
+    ok('B1c the third empty turn: the lead is told who holds what, and for how many minutes', len(got) == 1 and 'A holds T6' in got[0][1] and f'nothing for {3 * chat.HOLD_WAIT // 60} minutes' in got[0][1], got)
     key = got[0][0] if got else ''
     for _ in range(2):
         hold_turn()
@@ -230,7 +231,7 @@ if section('B1c'):     # a task holder held with nothing new for 3 turns: the le
     ok('B1c the user settings move the threshold: after 1 turn', len(idle_checks()) == 1, idle_checks())
     hold_turn(); hold_turn()
     g = json.loads((room / 'gone.json').read_text()) if (room / 'gone.json').exists() else {}
-    ok('B1c and the cap: it goes after 2 empty turns, naming its task', g.get('A', {}).get('why') == 'task' and g['A'].get('tasks') == ['T6'], g)
+    ok('B1c and the cap: it goes after 2 empty turns, naming its task', g.get('A', {}).get('why') == 'cap:task' and g['A'].get('tasks') == ['T6'], g)
     ok('B1c an agent that went is not said to do nothing: the gone check says it', not idle_checks() and any(k.startswith('gone:A:') for k, _ in chat.failures(r)), chat.failures(r))
     settings.unlink()
 

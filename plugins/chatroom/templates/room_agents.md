@@ -9,7 +9,7 @@ those when you have them: shorter answers).
 - Read what is new: `python CHAT read --focus --as NAME --room ROOM` (in full only what concerns you, the rest as one
   line per author with message numbers), `read --range A-B` to open those messages, or without `--focus` for everything.
 - Wait: `wait --focus --as NAME --timeout 100` returns for what concerns you or when your timer expires; while idle
-  `--timeout 270` (540 with a 1-hour cache); in Claude Code an idle agent ends its turn instead and the room holds it
+  `--timeout 270` (420 with a 1-hour cache); in Claude Code an idle agent ends its turn instead and the room holds it
   until a message for it. `expand N` opens message #N whole.
 - Write: `python CHAT post --as NAME --room ROOM` with the text on stdin (a quoted heredoc), or a short text as the last argument (`... "text"`); `--reply N` answers message #N and tags its
   author; `--finding` shares something the others should know now, without a ping. Only the agents you tag are pinged

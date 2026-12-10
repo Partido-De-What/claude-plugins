@@ -49,6 +49,8 @@ stesse regole, niente quoting, risposte più corte; la shell solo per ciò che m
 - mentre sei IDLE (regola 9), in Claude Code: chiudi il turno; la stanza ti tiene e ti sveglia con il prossimo messaggio per
   te. Dove niente ti tiene (Codex), aspetta invece (si blocca fino a {{IDLE_WAIT}} s; timeout della shell di almeno {{IDLE_SHELL}} s):
                           python "{{CHAT}}" wait --focus --as {{AS}} --room "{{ROOM}}" --timeout {{IDLE_WAIT}}
+  Dopo un voto o una consegna fai lo stesso: finché un PLAN è aperto, o tieni un task, un lock o una corsa, resti fino al
+  CLOSED (dove niente ti tiene, aspetta di nuovo in ciclo); non chiudere mai la corsa con il rapporto finale prima.
 - scrivi (sempre con un heredoc tra apici, così apostrofi e virgolette passano):
 python "{{CHAT}}" post --as {{AS}} --room "{{ROOM}}" <<'EOF'
 il tuo messaggio

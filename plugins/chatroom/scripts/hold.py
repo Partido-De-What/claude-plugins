@@ -24,10 +24,10 @@ POLL = 2
 ROOM_IDLE = 6 * 3600           # a room whose chat has not moved for six hours holds nobody
 REASON_MAX = 6000              # characters of messages in a reason; past it the agent reads the rest
 REPORT_MIN = 200               # last words shorter than this are not a report ("waiting for CLOSED")
-REPORT_AGAIN = 10              # messages of new work after which a report is asked again (or a task done since the last one)
+REPORT_AGAIN = 3               # messages of new work after which a report is asked again (or a task done since the last one)
 HANDBACK_MAX = 2               # reports put off at most this often: the third goes through (a room never closed kept them forever)
-EMPTY_MAX = 3                  # turns in a row with nothing new: then it reports and goes (an idle woken every 9 minutes for hours)
-TASK_EMPTY_MAX = 12            # the same for an agent that holds a task: its job may take hours, not for ever (12 turns of 9 minutes, 1 h 50 min)
+EMPTY_MAX = 3                  # turns in a row with nothing new: then it reports and goes (an idle woken every 7 minutes for hours)
+TASK_EMPTY_MAX = 12            # the same for an agent that holds a task: its job may take hours, not for ever (12 turns of 7 minutes, 1 h 24 min)
 FELL_MAX = 3                   # times in a row the hold resumes an agent whose last turn ended on an API error (a network that stays down)
 PROCS_TAIL = 2_000_000         # bytes of a transcript read for the processes an agent leaves running
 
@@ -106,8 +106,8 @@ def resident(room, name):
 
 
 def plan_open(room):
-    """D1: a PLAN was posted and no CLOSED came after it, in a room that debates (not one of deliveries): who voted waits for
-    the closing or a new version (STRATI and MOTORE left before the CLOSED of their room)"""
+    """D1: a PLAN was posted and no CLOSED came after it, in a room that debates (not one of deliveries): every participant waits
+    for the closing or a new version, who voted and who has still to vote (STRATI and MOTORE left before the CLOSED of their room)"""
     import chat
     if chat.brief(room).get('mode') == 'deliveries':
         return False
@@ -143,10 +143,20 @@ def waits(room, name):
         return 'resident'
     if name in room.config().get('participants', []) and plan_open(room):
         return 'plan'
-    return 'wait' if busy == 'wait' else ''
+    return ''                                         # A-1: a free-text "I was waiting for the CI, it is green" keeps nobody
 
 
-NO_CAP = ('run', 'hold', 'pause', 'heavy', 'external', 'role', 'resident')   # D1, R8: work that can take hours: no limit of empty turns
+NO_CAP = ('run', 'hold', 'pause', 'heavy', 'external', 'role', 'resident')   # D1, R8: work that can take hours: held for hours (a kernel run, a device hold, a pause: no limit)
+LONG_WAIT_HOURS = 3            # A-5: an empty turn every HOLD_WAIT for hours costs; past this the agent goes, gone.json says why, the lead resumes it
+
+
+def long_wait_turns(room):
+    """turns of HOLD_WAIT a long wait is held: config long_wait_hours (3 by default; 0: no limit, only a silent room ends it)"""
+    try:
+        hours = float(room.config().get('long_wait_hours', LONG_WAIT_HOURS))
+    except (TypeError, ValueError):
+        hours = LONG_WAIT_HOURS
+    return None if hours <= 0 else max(1, int(hours * 3600 // HOLD_WAIT))
 LONG_CAP = ('task', 'lead', 'plan', 'wait', 'lock')                            # TASK_EMPTY_MAX turns; a plain idle: EMPTY_MAX
 
 
@@ -186,12 +196,12 @@ def handback(ev):
                                        'permissionDecisionReason': chat.say('chat.say.hold.add_end')}}
     why = waits(room, name)
     if closed(room) or done_closing(room, name) or gone_now(room, name) \
-            or (chat.voted_latest(room, name) and why not in ('plan', 'resident')):   # D3: the hold let it go: its report goes through (D1: not while its PLAN is open)
+            or (chat.voted_latest(room, name) and not plan_open(room) and why != 'resident'):   # D3: the hold let it go: its report goes through (D1, A-4: not while a PLAN is open)
         return None
     if not why:
         left(room, name, 'done')
         return None
-    if why not in NO_CAP and bump(room, f'handback_{name}') > HANDBACK_MAX:   # a room never closed kept reports forever; long work and residents stay
+    if why not in (*NO_CAP, 'plan') and bump(room, f'handback_{name}') > HANDBACK_MAX:   # a room never closed kept reports forever; long work, residents and open plans stay
         return None
     chat.use(room.config().get('lang'))
     chat.note_event(room, 'hold', 'report_put_off', name, detail=why)
@@ -238,7 +248,7 @@ def left(room, name, why=''):
         if gone_now(room, name):                         # D4: the same exit, seen again (the report turn after it): one entry, one event
             return
         got = chat.read_json(room.dir / 'gone.json', {})
-        got[name] = {'n': last_n(room, name), 'why': why, 'aid': room.roster().get(name),
+        got[name] = {'n': last_n(room, name), 'why': why, 'aid': room.roster().get(name), 'ts': time.time(),
                      'tasks': [t['id'] for t in chat.Board(room).load()['tasks'] if t.get('owner') == name and t['state'] == 'taken'],
                      'procs': running_procs(room, name)}
         chat.write_atomic(room.dir / 'gone.json', json.dumps(got))
@@ -380,7 +390,7 @@ def decide(ev, wait=HOLD_WAIT, poll=POLL):
         return None
     import chat
     room = chat.Room(key)
-    if room.cursor(name) == 0 and not last_n(room, name):   # P1: its brief has not come yet (it comes by SendMessage): holding it here kept that message out for 9 minutes
+    if room.cursor(name) == 0 and not last_n(room, name):   # P1: its brief has not come yet (it comes by SendMessage): holding it here kept that message out for minutes
         return None
     end = time.time() + wait
     mark = room.dir / f'waiting_{name}.txt'           # held like a wait: no ping for it while this process lives (print_alert)
@@ -414,11 +424,11 @@ def _hold(room, aid, key, name, end, wait, poll):
                 return {'decision': 'block', 'reason': chat.say('chat.say.hold.fell', err=err[0], minutes=max(0, int((time.time() - err[1]) // 60)))}
             if not err:
                 bump(room, f'fell_{name}', reset=True)
-        if not new and gone_now(room, name):              # D3, D4: it was let go and turned for its report: no second hold of 9 minutes
+        if not new and gone_now(room, name):              # D3, D4: it was let go and turned for its report: no second hold of 7 minutes
             return report(room, name)
         why = waits(room, name)
         if not new and (not why or done_closing(room, name)):   # nothing it waits for: its work is done, it goes
-            left(room, name, why or 'done')               # D3: gone.json always says why ('done': nothing left in hand)
+            left(room, name, 'done' if why in ('', 'plan', 'resident') else why)   # D3: gone.json always says why; A-3: the closing answered = done
             return report(room, name)
         if new:
             bump(room, f'empty_{name}', reset=True)
@@ -429,7 +439,8 @@ def _hold(room, aid, key, name, end, wait, poll):
                 pass
             return {'decision': 'block', 'reason': reason(room, name, new)}
         if time.time() >= end:
-            cap = None if why in NO_CAP else (chat.settings()['task_empty_max'] or TASK_EMPTY_MAX) if why in LONG_CAP else EMPTY_MAX   # a queued run of the kernel wakes it; a task holder stays longer (B1: it left with T6 "in corso"), and when it goes gone.json names its tasks and the relay tells the lead; the rest goes
+            cap = (None if why in ('run', 'hold', 'pause') else long_wait_turns(room) if why in NO_CAP
+                   else (chat.settings()['task_empty_max'] or TASK_EMPTY_MAX) if why in LONG_CAP else EMPTY_MAX)   # a queued run of the kernel wakes it; a task holder stays longer (B1: it left with T6 "in corso"), and when it goes gone.json names its tasks and the relay tells the lead; the rest goes
             if why in ('idle', 'lead') and demo_kept(room):
                 cap = None
             if cap and bump(room, f'empty_{name}') > cap:

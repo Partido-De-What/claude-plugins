@@ -156,5 +156,47 @@ r = roster(room)
 hold.keep_report(r, 'A', {'result': 'END: delivered; files: MOTORE.md; gaps: the gains are estimates'})
 ok('D5 END: delivered is kept as its own state', chat.read_json(room / 'reports' / 'A.json', {}).get('end') == 'delivered', chat.read_json(room / 'reports' / 'A.json', {}))
 
+# fact-check D, A-1: a free-text "waiting" keeps nobody
+room = new_room('freetext')
+r = roster(room)
+run(room, 'post', '--as', 'A', stdin='I was waiting for the CI and it is green: my part is done')
+ok('A-1 a line that only says it waited: nothing keeps it', hold.waits(r, 'A') == '', hold.waits(r, 'A'))
+
+# A-4: a voted agent with a task, while a PLAN is open: its report is put off all the same
+room = new_room('votedtask')
+r = roster(room)
+run(room, 'post', '--as', 'A', stdin='PLAN v1: first the parser')
+run(room, 'post', '--as', 'B', stdin='VOTE v1: yes, checked parser.py:3')
+b = {'facts': [], 'decisions': [], 'tasks': [{'id': 'T1', 'title': 'x', 'state': 'taken', 'owner': 'B', 'ts': 1, 'files': [], 'notes': []}]}
+(room / 'board.json').write_text(json.dumps(b), encoding='utf-8')
+got = hold.handback({'agent_id': AID['B'], 'tool_input': {'result': 'END: completed; files: -; gaps: -'}})
+ok('A-4 voted, holds a task, PLAN open: the report is put off', bool(got) and got['hookSpecificOutput']['permissionDecision'] == 'deny', got)
+
+# A-3: leaving after the closing with a plan reason is a normal end, no hold/left event
+room = new_room('closingplan')
+r = roster(room)
+r.set_cursor('A', 1)
+run(room, 'post', '--as', 'B', stdin='PLAN v1: one thing')
+run(room, 'post', '--as', 'LEAD', stdin='CLOSING: send your final word')
+run(room, 'post', '--as', 'A', stdin='my final word: agreed')
+hold.decide({'agent_id': AID['A']}, wait=0.3, poll=0.1)
+ev = (room / 'events.jsonl').read_text(encoding='utf-8') if (room / 'events.jsonl').exists() else ''
+ok('A-3 no hold/left event for an agent that answered the closing', '"left"' not in ev or '"hold"' not in ev, ev[-300:])
+
+# A-5: long waits are held for hours, then go; config long_wait_hours=0 holds for ever
+room = new_room('longwait')
+r = roster(room)
+ok('A-5 three hours of turns by default', hold.long_wait_turns(r) == 3 * 3600 // limits.HOLD_WAIT, hold.long_wait_turns(r))
+run(room, 'config', 'long_wait_hours=0', '--as', 'LEAD')
+ok('A-5 long_wait_hours=0: no limit', hold.long_wait_turns(chat.Room(room)) is None)
+
+# B-9: the gone CHECK says a cap in words
+room = new_room('gonecap')
+r = roster(room)
+run(room, 'post', '--as', 'A', stdin='starting the run, 10%')
+(room / 'gone.json').write_text(json.dumps({'A': {'n': r.messages()[-1]['n'], 'why': 'cap:external', 'tasks': [], 'procs': []}}), encoding='utf-8')
+texts = [t for k, t in chat.failures(chat.Room(room)) if k.startswith('gone:A')]
+ok('B-9 gone at a cap: the CHECK says its limit and what it waited for', texts and 'limit of empty turns' in texts[0] and 'outside the room' in texts[0], texts)
+
 print(f'\n{fails} FAIL' if fails else '\nall ok')
 sys.exit(1 if fails else 0)
