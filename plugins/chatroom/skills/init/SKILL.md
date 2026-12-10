@@ -1,6 +1,6 @@
 ---
 name: init
-description: Start the chat room in one step - create the room, open the live viewer on the chat, and let the user choose in the chat between a normal room (the lead sets it up with them) and a research room (contract first, then fixed research roles). Use when the user runs /chatroom:init or wants to start the chat room and decide its mode from the viewer. The room's init prints what the plugin can do, among it one question to many free models (spawn consult, spawn council).
+description: Start the chat room in one step - create the room, open the live viewer on the chat, and let the user choose in the chat between a normal room (the lead sets it up with them) and a research room (contract first, then fixed research roles; or a campaign of many experiments read from a table, each with its threshold). Use when the user runs /chatroom:init or wants to start the chat room and decide its mode from the viewer. The room's init prints what the plugin can do, among it one question to many free models (spawn consult, spawn council).
 argument-hint: "[optional: topic or title]"
 ---
 

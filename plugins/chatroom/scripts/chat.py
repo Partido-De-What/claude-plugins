@@ -47,8 +47,12 @@ Commands (the room is --room DIR or the CHATROOM_DIR environment variable):
                                                             constraints, closing, max)
   chat.py prompt NAME [--template FILE] [--out FILE]        (the filled prompt of one participant: pass it unchanged)
   chat.py guide normal|research                             (the lead's guide for that kind of room)
-  chat.py research init|amend|evaluate|status ...           (the research kernel: one file changes, a sealed evaluator,
-                                                            keep if better or reset; see research.py)
+  chat.py research init|amend|evaluate|status|drain ...     (the research kernel: one file changes, a sealed evaluator,
+                                                            keep if better or reset; amend --policy key=value sets its
+                                                            limits; research campaign ...: many experiments, each with its
+                                                            own threshold; the lead's guide: chat.py guide research)
+  chat.py doctor [--room DIR]                               (the installation; with a room, what of it is down after a
+                                                            restart and the command that starts each part again)
   chat.py retire NAME --as LEAD                             (the agent behind NAME is replaced: its calls are refused,
                                                             the new one acts as NAME~G)
   chat.py sources [add URL SUMMARY] --as NAME               (the register of what the room read: link and a line each)
@@ -4357,7 +4361,9 @@ MCP_TOOLS = [
                                         'direction (json), conclude (id=worker, gate, trigger, text), verdict (phase, outcome, json), '
                                         'revoke (id, reason), hold (minutes, reason: the GPU outside the runs), release, '
                                         'allow-fix (id=worker, reason), report (text: the whole report.md, phase 5; draft=true: report-draft.md from phase 2), '
-                                        'queue (desc; after=att-N: the kernel starts it when the evaluator is free), status.',
+                                        'queue (desc; after=att-N: the kernel starts it when the evaluator is free), status, '
+                                        'campaign (args: the words after it: "brief ID" your experiment\'s card, "prereg ID metric=... '
+                                        'direction=min|max threshold=... command=..." , "run ID", "decide ID", "note ID text").',
      'inputSchema': {'type': 'object', 'required': ['action'], 'properties': {
          'action': {'type': 'string', 'enum': ['evaluate', 'status', 'view', 'expand', 'propose-idea', 'propose-evidence', 'curate',
                                                'direction', 'conclude', 'verdict', 'revoke', 'reanchor', 'hold', 'release',
@@ -4602,7 +4608,8 @@ def cmd_mcp(room, a):
                    'capabilities': {'tools': {}}, 'serverInfo': {'name': 'chatroom', 'version': '1'},
                    'instructions': who + 'Read with chat_read, take your task on the board before working, post statuses with '
                                          'your percentage, and send the pings chat_post returns, when it returns any. To see everything the plugin can do '
-                                         '(consult and council: one question to many free models) run: python "' + Path(__file__).resolve().as_posix() + '" help features'}
+                                         '(consult and council: one question to many free models; research rooms and campaigns of many '
+                                         'experiments) run: python "' + Path(__file__).resolve().as_posix() + '" help features'}
         elif method == 'tools/list':
             res = {'tools': MCP_TOOLS}
         elif method == 'tools/call':                  # in its own thread: a long wait of one agent never holds up the others
@@ -5038,7 +5045,7 @@ def fill_prompt(room, name, template='agent_prompt.md', host='both'):
     dossier = room.dir / 'DOSSIER.md'
     values = {
         'NAME': name, 'AS': name + (f'~{generation(room, name)}' if generation(room, name) else ''),
-        'OTHERS': ', '.join(n for n in config['participants'] if n != name) or '-',
+        'OTHERS': ', '.join(n for n in config['participants'] if n != name) or (config.get('self_names') or ['LEAD'])[0],
         'LANGUAGE': tr(lang, 'meta.languageName'), 'ROOM': str(room.dir.resolve()).replace('\\', '/'),
         'CHAT': str(chat_for_agents()).replace('\\', '/'), 'HEARTBEAT': str(room.heartbeat()),
         'IDLE_WAIT': str(room.idle_wait_max()), 'IDLE_SHELL': str(room.idle_wait_max() + 30),
@@ -5051,7 +5058,8 @@ def fill_prompt(room, name, template='agent_prompt.md', host='both'):
         **{k.upper(): data.get(k) or tr(lang, f'brief.default.{k}') for k in ('style', 'constraints', 'closing', 'max')}}
     if data.get('mode') == 'deliveries' and not data.get('closing'):      # O4: nobody discusses: deliver, close the task, go
         values['CLOSING'] = tr(lang, 'brief.deliveries.closing')
-    values['CONSTRAINTS'] += '\n' + tr(lang, 'prompt.permissions', by=data.get('permissions_by') or '-', at=data.get('permissions_at') or '-',
+    who = tr(lang, 'prompt.permissions_who', by=data['permissions_by'], at=data.get('permissions_at') or '-') if data.get('permissions') and data.get('permissions_by') else ''
+    values['CONSTRAINTS'] += '\n' + tr(lang, 'prompt.permissions', who=who, by=data.get('permissions_by') or '-', at=data.get('permissions_at') or '-',
                                        text=data.get('permissions') or tr(lang, 'prompt.permissions_none'))   # a permission the lead names in the chat is not in the brief: it is not the agents'
     if data.get('tests'):
         values['CONSTRAINTS'] += '\n' + tr(lang, 'prompt.tests', dirs=data['tests'])
@@ -5233,20 +5241,22 @@ def cmd_help(room, a):
     page is read when the case is met, so nobody carries it at every request"""
     topic = (a.pairs[0] if a.pairs else '').lower()
     if topic not in HELP_TOPICS:
-        return print(say('chat.say.cmd_help.topics', topics=', '.join(HELP_TOPICS)))
+        return print(say('chat.say.cmd_help.topics', topics=', '.join(HELP_TOPICS)) + ('' if room else '\n' + say('chat.say.cmd_help.no_room')))
     if topic == 'features':                       # H7: what the plugin does, one line each (features.py)
         import features
         return print(features.index())
     name = a.name or 'NAME'
     if topic == 'shell':
+        if room is None:                          # the shell page is this room's commands
+            sys.exit(say('chat.err.main.no_room_pass_room'))
         if name not in room.config().get('participants', []):
             name = next(iter(room.config().get('participants', [])), None)
             if not name:
                 raise ValueError(say('chat.err.main.as_name_required'))
         return sys.stdout.write(fill_prompt(room, name, host='shellblock'))
-    lang = lang_of(room.config())
+    lang = lang_of(room.config()) if room else lang_of({'lang': a.lang or i18n.current()})
     path = layers.find('templates', f'help_{topic}.md', lang)[0]
-    values = {'CHAT': str(chat_for_agents()).replace('\\', '/'), 'ROOM': str(room.dir.resolve()).replace('\\', '/'), 'AS': name}
+    values = {'CHAT': str(chat_for_agents()).replace('\\', '/'), 'ROOM': str(room.dir.resolve()).replace('\\', '/') if room else 'ROOM', 'AS': name}
     sys.stdout.write(re.sub(r'\{\{([A-Z_]+)\}\}', lambda m: values.get(m.group(1), m.group(0)), path.read_text(encoding='utf-8-sig')))
 
 
@@ -7715,11 +7725,8 @@ def _main():
     a = p.parse_intermixed_args()        # roster and config pairs may come after the options
     if a.command == 'rooms':
         return cmd_rooms(None, a)
-    if a.command == 'help' and a.pairs[:1] == ['features'] and not a.room:   # H7: the index needs no room
-        import features
-        return print(features.index())
-    if a.command == 'help' and not a.room and not a.pairs:   # E9: the topics need no room either
-        return print(say('chat.say.cmd_help.topics', topics=', '.join(HELP_TOPICS)) + '\n' + say('chat.say.cmd_help.no_room'))
+    if a.command == 'help' and not a.room:               # H7, E9: the index, the topics and their pages need no room
+        return cmd_help(None, a)
     if a.command == 'procs':                             # no room needed: what the plugin left running, on this machine
         try:
             return procs.command(a)

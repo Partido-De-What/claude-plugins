@@ -355,6 +355,16 @@ contro le evidenze.
 - Modifiche al contratto: `research amend` (come si misurano le corse solo prima che una baseline sia tenuta; i budget
   in qualsiasi momento; come si giudicano, `--guard` e `--min-gain`, anche dopo con `--reason "..."`: registrato, mostrato
   da status, dichiarato nel report). Una ricerca per stanza: una ricerca nuova apre una stanza nuova.
+- Anche i limiti del kernel stanno nel contratto, ogni modifica registrata: `research amend --policy chiave=valore`
+  (ripetilo). `artifact_runs` e `artifact_max_mb` (0, il default: gli artefatti non vengono mai potati), `queue_retry_max` (0:
+  una corsa in coda non viene mai tolta), `similar` (0,5; 0 fa entrare le idee simili, per uno sweep pianificato),
+  `idea_rules` (1; 0 spente), `s_max` (5 tentativi di un worker senza prove) e `crash_max` (3 crash di fila mettono in pausa
+  un worker; 0 spento), `hold_max_min` (120), `wait_minutes` (0: `research wait` aspetta quanto dura la corsa), `log_tail_mb`
+  (64), `machine_lock` (il lock che tiene una misura, `none` per nessuno). Spegni solo ciò che taglierebbe il lavoro
+  pianificato, e di' perché con `--reason`. `--keep a/,b/` indica cartelle del worktree che la pulizia prima di ogni corsa
+  non tocca mai (ciò che toglie finisce in `runs/cleaned.log`).
+- Prima di un aggiornamento: `research drain on` (le corse in giro finiscono, non ne parte nessuna nuova, `evaluate` viene
+  rifiutato, anche la campagna si ferma); `research drain off` dopo il riavvio.
 - Di' all'utente in chiaro: il kernel gira come l'utente, il sigillo è un controllo e non un muro; senza `--result-file`
   un programma potrebbe stampare una metrica falsa (una seconda riga è un crash); il divario finale e le ablazioni sono
   i numeri onesti.
@@ -390,5 +400,14 @@ comando scrive il risultato in JSON nel file di `$CHATROOM_RESULT` (`{"metric": 
 decide ID` dà l'esito con il suo errore. Dai a ogni worker i suoi esperimenti (`research campaign assign ID NOME`): la sua
 scheda è `research campaign brief ID`, riscritta a ogni evento, la prima cosa da leggere dopo una compattazione. `STATO.md`,
 `TABLE.md` e `TABLE.csv` in `ROOM/research/campaign/` li scrive il kernel; `research campaign hours` e `check` prima delle
-corse lunghe; `research campaign drain on` prima di un aggiornamento. Il relay fa girare lo scheduler e ti sveglia quando una
+corse lunghe; `research drain on` prima di un aggiornamento. Il relay fa girare lo scheduler e ti sveglia quando una
 corsa finisce, si ferma o un esperimento è deciso.
+
+Il repository degli esperimenti che fanno girare codice loro (`cwd=worktree`: un ramo `research/<tag>/exp-<id>` ciascuno) è
+`research campaign policy repo=PERCORSO`, altrimenti quello del contratto; senza nessuno dei due, `cwd=worktree` viene
+rifiutato. Tanti insieme: `research campaign prereg-file SPEC.json` (`{"ID": {"metric": "...", "direction": "min", "threshold":
+..., "command": "..."}}`) e `research campaign run ready` (ogni esperimento con pre-registrazione e dipendenze complete),
+oppure `level=0`, oppure `0.1,0.2`. Una tabella cambiata dopo: `import TABELLA.md --update` (un esperimento già girato tiene
+ciò con cui è girato, e i cambi vengono elencati). Un esperimento sostituito da un altro: `supersede ID NUOVO --reason "..."`.
+I worker pre-registrano, lanciano, annotano e decidono gli esperimenti assegnati a loro; risorse, policy, assign, stop,
+supersede e drain sono tuoi. `research campaign` da solo stampa ogni comando con i suoi argomenti.

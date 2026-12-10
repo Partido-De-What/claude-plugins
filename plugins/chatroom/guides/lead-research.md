@@ -338,6 +338,15 @@ the background; answers are written to the file as they come. Treat them as opin
 - Contract changes: `research amend` (how runs are measured only before a baseline is kept; budgets any time; how they are
   judged, `--guard` and `--min-gain`, also later with `--reason "..."`: recorded, shown by status, disclosed in the report).
   One research per room: a new research opens a new room.
+- The kernel's limits are in the contract too, each change logged: `research amend --policy key=value` (repeat it).
+  `artifact_runs` and `artifact_max_mb` (0, the default: artifacts are never pruned), `queue_retry_max` (0: a queued run is
+  never dropped), `similar` (0.5; 0 lets similar ideas in, for a planned sweep), `idea_rules` (1; 0 off), `s_max` (5
+  attempts of a worker without evidence) and `crash_max` (3 crashes in a row pause a worker; 0 off), `hold_max_min` (120),
+  `wait_minutes` (0: `research wait` waits as long as the run takes), `log_tail_mb` (64), `machine_lock` (the lock a measure
+  holds, `none` for no lock). Turn off only what would cut the planned work, and say why with `--reason`. `--keep a/,b/`
+  names folders of the worktree the clean before each run never touches (what it removes goes to `runs/cleaned.log`).
+- Before an update: `research drain on` (the runs going finish, nothing new starts, `evaluate` is refused, the campaign
+  drains too); `research drain off` after the restart.
 - Tell the user plainly: the kernel runs as the user, the seal is a check, not a wall; without `--result-file` a
   program could print a false metric (a second line is a crash); the final gap and the ablations are the honest numbers.
 - Research actions over MCP are the agents'; you use the shell (`chat.py research ... --as LEAD`). A refused command
@@ -371,5 +380,14 @@ result as JSON to the file in `$CHATROOM_RESULT` (`{"metric": x, "items": [...]}
 the outcome with its error. Give each worker its experiments (`research campaign assign ID NAME`): its card is
 `research campaign brief ID`, rewritten at each event, the first thing to read after a compaction. `STATO.md`, `TABLE.md`
 and `TABLE.csv` in `ROOM/research/campaign/` are written by the kernel; `research campaign hours` and `check` before the
-long runs; `research campaign drain on` before an update. The relay runs the scheduler and wakes you when a run ends,
+long runs; `research drain on` before an update. The relay runs the scheduler and wakes you when a run ends,
 stalls or an experiment is decided.
+
+The repository of the experiments that run code of their own (`cwd=worktree`: a branch `research/<tag>/exp-<id>` each) is
+`research campaign policy repo=PATH`, else the contract's; without either, `cwd=worktree` is refused. Many at once:
+`research campaign prereg-file SPEC.json` (`{"ID": {"metric": "...", "direction": "min", "threshold": ..., "command": "..."}}`)
+and `research campaign run ready` (every experiment whose pre-registration and dependencies are complete), or `level=0`, or
+`0.1,0.2`. A table edited later: `import TABLE.md --update` (an experiment that already ran keeps what it ran with, and the
+changes are listed). An experiment replaced by another: `supersede ID NEW --reason "..."`. Workers pre-register, run, note and
+decide the experiments assigned to them; resources, policy, assign, stop, supersede and drain are yours. `research campaign`
+alone prints every command with its arguments.

@@ -21,7 +21,9 @@ are written, not through `chat.py`. Nothing here is decided for the user: a merg
 3. `python "OLD/scripts/manifest.py" manifest --verify "OLD"` lists the files of the installed copy that were edited by hand
    (a version before 0.19.9 has no list: say that the new version looks for them itself).
 4. If a room of this session is running, say that it keeps running the old version until Claude Code restarts, and ask
-   whether to update now or after the room closes.
+   whether to update now or after the room closes. A research room with runs going: propose `python "OLD/scripts/chat.py"
+   research drain on --room ROOM --as LEAD` first (the runs going finish, nothing new starts, the campaign waits too) and
+   `research drain off` after the restart.
 5. Tell the user in three lines: the version now, how many copies of theirs are kept, how many hand edits will be looked
    for. With "only check" in the instruction, stop here.
 
@@ -90,4 +92,6 @@ On a no, leave it: the edit stays in `<claude dir>/chatroom/user/recovered/` and
 3. Tell the user to restart Claude Code: the hooks, the agents and the skills of the new version start with the next
    session. Until then this session keeps the old ones (its skills even carry the old copy's path to chat.py, and the
    new agent types are missing), so say plainly: do not open new rooms in this session, open them after the restart.
-   A room started from the old copy anyway gets a warning from `init`.
+   A room started from the old copy anyway gets a warning from `init`. After the restart, for each room that was live,
+   `python "NEW/scripts/chat.py" doctor --room ROOM` says what of it is down (viewer, relay, agents) and the command that
+   starts each part again.

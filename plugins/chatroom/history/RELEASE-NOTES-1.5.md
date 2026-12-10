@@ -75,3 +75,18 @@ lets the runs going finish before an update.
 
 The kernel's own long runs still die with their caller: the campaign is the place for runs of days. The 165 folders the old
 tests left in my temp folder are still there, I want to look at them before deleting.
+
+## 1.5.1: what a new user is given
+
+I went through what the plugin hands to whoever starts it: the index that init prints, the skills, the guides, the agents'
+prompts, the MCP texts. The 1.5 functions were in the code but not everywhere a lead looks for them.
+
+- `research campaign` alone lists every command with its arguments, instead of pointing at the source.
+- An experiment's card is text from the first import, not JSON, and carries the columns of the table the parser does not know.
+- A column of hours (Ore, Hours, Tempo) and a column of decision (Decisione) are read.
+- `chat.py help lock` and the other pages work without a room; `research --help` names the limits, the campaign and the guide.
+- The research guide tells the kernel's limits in the contract (`amend --policy`, `--keep`), `research drain`, the campaign's
+  repository, `prereg-file` and `run ready`. The update skill drains a research room first and names `doctor --room` for
+  after the restart. The spawn skill tells how to set the council's priority.
+- The MCP research tool describes its campaign action, an agent alone in its room is in a chat with the lead, and a brief
+  without permissions no longer signs them by nobody.

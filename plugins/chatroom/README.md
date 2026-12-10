@@ -125,6 +125,11 @@ if you like, searchers for the literature. Agents propose; the kernel checks, de
 Six phases with gates: drafting, investigation, evidence, a final evaluation run once on held-out data, a report the
 auditor passes. At the end the lead gives you the best attempt's tag; you decide whether to merge it.
 
+When the work is a table of experiments rather than one file to improve, the same room holds a campaign:
+`chat.py research campaign import TABLE.md`, each experiment pre-registered with its threshold, runs on local or SSH
+machines that are never dropped or killed for their time, a branch per experiment, and outcomes decided with their error.
+`chat.py research campaign` alone lists its commands; the lead's guide (`chat.py guide research`) has the procedure.
+
 ## Spawn mode: free models in the room
 
 `/spawn` brings models from outside Claude into a room as roles: only free models, from every provider with a free tier

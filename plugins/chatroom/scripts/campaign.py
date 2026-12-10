@@ -125,8 +125,8 @@ def _post(room, text, owner=None, by=None):
 # ------------------------------------------------------------------ import of a Markdown table
 COLUMNS = (('id', ('#', 'id', 'n')), ('title', ('idea', 'test', 'esperimento', 'experiment')), ('area', ('area',)),
            ('training', ('training', 'addestramento')), ('hardware', ('hardware', 'risorsa', 'resource')),
-           ('decides', ('cosa decide', 'decide', 'decides')), ('proposed_by', ('proposta', 'proposed')),
-           ('source', ('fonte', 'source')), ('ref', ('rif', 'ref')))
+           ('decides', ('cosa decide', 'decide', 'decides', 'decisione', 'decision')), ('proposed_by', ('proposta', 'proposed')),
+           ('source', ('fonte', 'source')), ('ref', ('rif', 'ref')), ('hours', ('ore', 'hours', 'tempo', 'time', 'durata', 'duration')))
 
 
 def _plain(s):
@@ -214,7 +214,8 @@ def parse_table(text):
              'level': level if level is not None else (int(eid.split('.')[0]) if re.match(r'\d+\.', eid) else None),
              **{k: row.get(k, '') for k in ('area', 'training', 'hardware', 'decides', 'proposed_by', 'source', 'ref')}, **({'extra': extra} if extra else {})}
         e['resource'] = guess_resource(e['hardware'])
-        e['planned_h'] = planned_hours(e['hardware'])
+        hours = row.get('hours', '').strip()             # a column of its own wins over the hours a hardware cell names; a bare number is hours
+        e['planned_h'] = (float(hours.replace(',', '.')) if re.fullmatch(r'\d+(?:[.,]\d+)?', hours) else planned_hours(hours)) if hours else planned_hours(e['hardware'])
         ref = REF.match(e['hardware'])
         if ref:
             e['refers'] = ref[1]                         # "come 0.1", "dentro 2.1": the same machine; only "dopo 3.1" is a dependency
@@ -964,14 +965,21 @@ def write_views(room):
             continue
         ed = d / 'exp' / _safe(e['id'])
         ed.mkdir(parents=True, exist_ok=True)
-        p = e.get('prereg') or {}
-        deps = [f"- {x}: {c['experiments'].get(x, {}).get('status')} ({(c['experiments'].get(x, {}).get('outcome') or {}).get('mean')})" for x in e.get('deps') or []]
-        runs = [f"- {x}: {c['runs'][x]['state']}, metric {(c['runs'][x].get('result') or {}).get('metric')}, {c['runs'][x].get('hours')} h" for x in e.get('runs') or []]
-        (ed / 'BRIEF.md').write_text('\n'.join([f"# {e['id']} {e.get('title', '')}", '', f"level {e.get('level')} · {e.get('area', '')} · resource {e.get('resource')} · status {e['status']} · owner {e.get('owner') or '-'}",
-                                                '', f"Decides: {e.get('decides', '')}", f"Proposed by: {e.get('proposed_by', '')}", f"Source: {e.get('source', '')} {e.get('ref', '')}",
-                                                '', '## Pre-registration', *([f'- {k}: {p.get(k)}' for k in PREREG_KEYS if p.get(k) not in (None, '', [])] or ['- not written yet']),
-                                                '', '## Dependencies', *(deps or ['- none']), '', '## Runs', *(runs or ['- none']),
-                                                '', '## Notes', *([f'- {n}' for n in e.get('notes') or []] or ['- none']), '']), encoding='utf-8')
+        (ed / 'BRIEF.md').write_text(card(c, e), encoding='utf-8')
+
+
+def card(c, e):
+    """an experiment's card: what it decides, its pre-registration, the outcome of what it waits for, its runs and notes"""
+    p = e.get('prereg') or {}
+    deps = [f"- {x}: {c['experiments'].get(x, {}).get('status')} ({(c['experiments'].get(x, {}).get('outcome') or {}).get('mean')})" for x in e.get('deps') or []]
+    runs = [f"- {x}: {c['runs'][x]['state']}, metric {(c['runs'][x].get('result') or {}).get('metric')}, {c['runs'][x].get('hours')} h" for x in e.get('runs') or []]
+    return '\n'.join([f"# {e['id']} {e.get('title', '')}", '', f"level {e.get('level')} · {e.get('area', '')} · resource {e.get('resource')} · status {e['status']} · owner {e.get('owner') or '-'}"
+                      + (f" · planned {e['planned_h']} h" if e.get('planned_h') else ''),
+                      '', f"Decides: {e.get('decides', '')}", f"Proposed by: {e.get('proposed_by', '')}", f"Source: {e.get('source', '')} {e.get('ref', '')}",
+                      *([''] + [f'{k}: {v}' for k, v in e['extra'].items()] if e.get('extra') else []),
+                      '', '## Pre-registration', *([f'- {k}: {p.get(k)}' for k in PREREG_KEYS if p.get(k) not in (None, '', [])] or ['- not written yet']),
+                      '', '## Dependencies', *(deps or ['- none']), '', '## Runs', *(runs or ['- none']),
+                      '', '## Notes', *([f'- {n}' for n in e.get('notes') or []] or ['- none']), ''])
 
 
 def _order(eid):
@@ -1160,7 +1168,10 @@ def cmd(room, a, rest):
     if act in ('show', 'brief') and rest:
         write_views(room)
         p = _dir(room) / 'exp' / _safe(rest[0]) / 'BRIEF.md'
-        return print(p.read_text(encoding='utf-8') if p.is_file() else json.dumps(_exp(_need(room), rest[0]), ensure_ascii=False, indent=1))
+        if p.is_file():
+            return print(p.read_text(encoding='utf-8'))
+        c = _need(room)
+        return print(card(c, _exp(c, rest[0])))
     if act == 'prereg' and rest:
         return print(cmd_prereg(room, by, rest[0], rest[1:], getattr(a, 'reason', None)))
     if act == 'run' and rest:

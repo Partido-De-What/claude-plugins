@@ -68,7 +68,10 @@ wait. To tell a role something, tag it in the chat.
 Without roles: `python "CHAT" spawn consult PROMPT.md OUT_DIR` asks every free model with a key the same question (options:
 `--web`, `--attach FILE`, `--per-host N`, `--stealth`, `--new-since YYYY-MM-DD`, `--claude MODEL`, `--cli NAMES|all` (the official coding CLIs installed and logged in here, tools off, in an empty temp folder; `kiro` and `cursor` only when named), `--retry-failed`, `--dry`
 to see the list first). `python "CHAT" spawn council "the user's situation" [OUT_DIR] [--n 10]` asks the N smartest for
-improvements, a constructive fact-check and ideas, replacing the ones that do not answer. Both take long (a model may think
+improvements, a constructive fact-check and ideas, replacing the ones that do not answer. The user's own order goes first, tier
+by tier, before the smartest of the catalog: `python "CHAT" spawn priority` shows it, `spawn priority set "1: muse-ember-1-1=9,
+step-5-preview=8; 2: qwen3-8-27b=6.5"` writes it (names as the user says them, votes optional), `spawn priority clear` removes
+it; set it only with the names and votes the user gives. Both take long (a model may think
 for an hour): run them as a background command and read `OUT_DIR/stato.json` for the live state, then the answer files.
 Give the user the final table they print, the fallen routes with their reason included.
 
