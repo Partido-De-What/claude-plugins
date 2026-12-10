@@ -171,7 +171,7 @@ sys.stderr.reconfigure(encoding='utf-8')            # sys.exit messages go to st
 
 PALETTE = ['#1fa855', '#027eb5', '#d9730d', '#8e44ad', '#c0392b', '#16a085', '#b7950b', '#6c5ce7', '#e84393', '#0984e3']
 LOOK_KEYS = {'title': str, 'subtitle': str, 'icon': str, 'accent': str, 'theme': str, 'wallpaper': str, 'lang': str,
-             'heartbeat': int, 'lead_pace': int, 'lead_pace_runs': int, 'topic_profile': str, 'lead_pace_start': int, 'lead_warmup': int, 'user_name': str, 'topic': str, 'budget_calls': int, 'closing_gate': int, 'compress': int, 'guard': str,
+             'heartbeat': int, 'lead_pace': int, 'lead_pace_runs': int, 'topic_profile': str, 'lead_pace_start': int, 'lead_warmup': int, 'lead_info_max': int, 'user_name': str, 'topic': str, 'budget_calls': int, 'closing_gate': int, 'compress': int, 'guard': str,
              'cache_ttl': str, 'thumbs': int, 'vision': int, 'idlefree': str, 'demo': str, 'rtk': str,
              'spawn_budget': int, 'spawn_context': str}
 CHOICES = {'theme': ('auto', 'light', 'dark'), 'wallpaper': ('dots', 'plain', 'grid'), 'lang': ('en', 'it'), 'guard': ('on', 'off'), 'cache_ttl': ('5m', '1h'), 'idlefree': ('on', 'off'),
@@ -448,7 +448,7 @@ LEAD_ACTS = ('rotate', 'retire', 'reopen', 'roster', 'add', 'remove', 'pause', '
 def call_key(a):
     """the command as an event key: `task:done`, `lock:acquire`, `post`"""
     sub = (getattr(a, 'pairs', None) or [''])[0] if a.command in ('task', 'lock', 'lessons', 'notebook') else ''
-    return f"{a.command}:{sub}".rstrip(':')
+    return f"{a.command}:{sub}".rstrip(':') + (':crossed' if getattr(a, '_crossed', False) else '')
 
 
 def note_refusal(code):
@@ -548,6 +548,29 @@ FELL_MIN = 60             # seconds after an API error ended an agent's run befo
 WAITS_RE = re.compile(r'\b(?:aspetto|attendo|resto in attesa|in attesa d|waiting for|i wait for|awaiting|your (?:ok|go|answer|review))\b', re.I)   # B4: a wait said without '?'
 
 
+def busy_elsewhere(room, k, items=None):
+    """C3: why k has empty turns on purpose, or '': a heavy job of its own holds or waits for the machine ('heavy'), a kernel run of its
+    own is queued or going ('run'), or its latest line says it waits ('wait': "aspetto la scelta di Adrian", a structured waits_on).
+    22 CHECKs "holds T10 and does nothing for 27 minutes" were agents with a job in the heavy queue or waiting on purpose"""
+    here = str(Path(room.dir).resolve())
+    try:
+        import machine
+        if any(e and e.get('who') == k and e.get('room') == here for e in [machine.holder(), *machine.queue()]):
+            return 'heavy'
+    except Exception:
+        pass
+    d = room.dir / 'research'
+    q = read_json(d / 'queue.json', [])
+    if any(isinstance(x, dict) and x.get('by') == k for x in (q if isinstance(q, list) else [])) \
+            or (read_json(d / 'state.json', {}).get('pending') or {}).get('by') == k:
+        return 'run'
+    items = room.messages() if items is None else items
+    m = next((x for x in reversed(items) if x['from'] == k and x.get('kind') != 'board'), None)
+    if m and (WAITS_RE.search(m.get('text', '')) or (m.get('state') or {}).get('waits_on')):
+        return 'wait'
+    return ''
+
+
 def waits_for_lead(room, items=None, only=None, now=None):
     """[(name, n, minutes, text)]: who wrote to the lead and got nothing back. Its latest line (a status means it is working)
     is a message or an idle that names the lead, not an acknowledgement, and the lead has written nothing for it since"""
@@ -563,7 +586,7 @@ def waits_for_lead(room, items=None, only=None, now=None):
         if on:                                        # structured: who it waits for says it, the text is not guessed at
             if not any(names(str(on), n) for n in leads):
                 continue
-        elif not any(names(text, n) for n in leads) or is_ack(text) or (m.get('kind') != IDLE and '?' not in text and not WAITS_RE.search(text)):
+        elif not any(names(text, n) for n in leads) or is_ack(text) or (m.get('kind') != IDLE and not asks(text) and not WAITS_RE.search(text)):
             continue                                  # a report to the lead is no question: 49 of 55 such CHECKs were noise
         elif any(tags(text, p) for p in c.get('participants', []) if p != k and p not in leads) and not any(tags(text, n) for n in leads):
             continue                                  # written to another agent, the lead only named in it
@@ -860,7 +883,7 @@ def gone_agent(room, k, items):
     no tag and no task by itself"""
     got = read_json(room.dir / 'gone.json', {}).get(k)
     n = got.get('n', 0) if isinstance(got, dict) else got
-    return n is not None and max((m['n'] for m in items if m['from'] == k), default=0) <= n
+    return n is not None and max((m['n'] for m in items if m['from'] == k), default=0) <= n and not used_tools_since_gone(room, k)   # B7: resumed (its transcript moved): not gone
 
 
 def used_tools_since_gone(room, k):
@@ -1082,12 +1105,21 @@ def parse_profile(text):
 
 
 ACK_HEAD = re.compile(r"(?:[↪\s,:.]|#\d+|@\S+|STATUS\s+\d+\s?%)*(?:ricevut[oa]|capito|ok(?:ay)?|received|got it|understood|roger|lett[oi]|vist[oi]|pres[oi]|fatto|d'accordo|seen|noted|done|agreed)\b", re.IGNORECASE)
-NOT_ACK = re.compile(r"\?|\b(?:ma|per[oò]|but|however|bloccat[oaie]|blocked|non posso|cannot|can't|errore|error|fallit[oaie]|failed)\b", re.IGNORECASE)
+NOT_ACK = re.compile(r"\b(?:ma|per[oò]|but|however|bloccat[oaie]|blocked|non posso|cannot|can't|errore|error|fallit[oaie]|failed)\b", re.IGNORECASE)
 
 
 def is_ack(text):
     """a reply that only says the order arrived: the lead reads it at its next wake (a question, a doubt or a block is not one)"""
-    return bool(ACK_HEAD.match(text)) and not NOT_ACK.search(text)
+    return bool(ACK_HEAD.match(text)) and not NOT_ACK.search(text) and not asks(text)
+
+
+NOT_PROSE = re.compile(r'`[^`\n]*`|https?://\S+|(?<!\w)(?:[\w.~-]+[/\\])+[\w.?=&%#-]*|\S*\?\w+=\S*')   # code, URLs, paths, query strings
+
+
+def asks(text):
+    """a real question: a '?' that ends a sentence, out of code, URLs, paths and query strings (B6: "?f=" inside a command made an
+    acknowledgement wait for the lead)"""
+    return bool(re.search(r'\?(?=\s|$|[)"\'\]»])', NOT_PROSE.sub(' ', text or '')))
 
 
 def write_atomic(path, text):
@@ -2049,6 +2081,7 @@ def cmd_post(room, a, text=None):
         draft.parent.mkdir(exist_ok=True)
         draft.write_text(text, encoding='utf-8')
         draft.with_name(f'{a.name}.txt').write_text(text, encoding='utf-8')    # a reply never posted ended up only in the CLOSED: the hold reminds it (the last one)
+        a._crossed = True                             # C1: its refusal event says so (post:crossed), so it never counts as a loop
         sys.exit(say('chat.err.cmd_post.crossed', ns=', '.join(f'#{x}' for x in missed[:8]), path=draft))
     human = {room.config().get('user_name', 'USER'), *room.config().get('user_aliases', [])}
     if not kind and len(text) > LONG_MSG and a.name not in human and not (plan_version(text) or closing(text)[0] or decision_for_all(text)):
@@ -2225,7 +2258,8 @@ NOTE_MAX = 4000               # characters kept of a task note (it was 300: a ha
 VERIFY_TIMEOUT = 110          # a verify command's default limit: under the 120 s a Bash tool call gets by default
 ACCEPT_MIN = 10               # a lent piece not accepted (task accept) within these minutes goes back to its lender
 CODE_EXT = ('py|js|mjs|ts|tsx|jsx|go|rs|c|h|cc|cpp|hpp|java|kt|rb|php|cs|swift|m|sh|ps1|bat|sql|html|css|scss|vue|svelte|'
-            'md|rst|txt|log|json|jsonl|ya?ml|toml|ini|cfg|csv|tsv|xml|ipynb|gd|tscn|tres|cs|lua|r|jl|dart|zig|proto')
+            'md|rst|txt|log|json|jsonl|ya?ml|toml|ini|cfg|csv|tsv|xml|ipynb|gd|tscn|tres|cs|lua|r|jl|dart|zig|proto|'
+            'mp4|mov|webm|mkv|png|jpe?g|gif|webp|svg|wav|mp3|flac|ogg|pdf|gguf|safetensors|onnx|pt|pth|ckpt|npz|npy|parquet|arrow')   # C4: a delivered clip or model counts too
 # what a proof must name (one of): a command's exit code, tests passed or failed, file:line, a path or a source file, #message,
 # a commit or hash (digits and letters), a link, a measured time or size. Bounded quantifiers: no slow matching on long text
 ARTIFACT = re.compile(r'\bexit(?:\s*code)?\s*[:=]?\s*-?\d{1,5}\b|\b\d{1,6}\s+(?:passed|failed|tests?)\b'
@@ -3768,12 +3802,15 @@ def refusal_loops(room):
         rows = [json.loads(x) for x in (room.dir / 'events.jsonl').read_text(encoding='utf-8').splitlines()[-400:] if x.strip()]
     except (OSError, ValueError):
         return []
-    last = {}
+    last, posted = {}, {}
+    for m in room.messages():                         # C1: a post that went through ends the run (ODY: 3 refusals in 3.5 hours, 13 posts between, told "a loop")
+        posted[m['from']] = float(m.get('ts') or 0)
     for e in rows:
         k = e.get('name')
-        if not k or e.get('kind') not in ('refusal', 'guard', 'check'):
+        if not k or e.get('kind') != 'refusal' or str(e.get('key', '')).endswith(':crossed'):   # a crossed post is posted again by rule: no loop
             continue
-        if e.get('kind') != 'refusal':
+        if float(e.get('ts') or 0) < posted.get(k, 0):
+            last.pop(k, None)
             continue
         key, run = last.get(k, (None, 0))
         last[k] = (e.get('key'), run + 1 if e.get('key') == key else 1)
@@ -3815,8 +3852,10 @@ def failures(room, now=None):
             out.append((f"gaps:{t['id']}", say('chat.check.is_closed_with_parts', id=t['id'], gaps=t['gaps'][:120])))
         for f, sha in (t.get('shas') or {}).items() if t['state'] == 'done' else ():
             p = Path(t.get('cwd') or t.get('where') or '.') / f
-            if p.is_file() and file_sha(p) != sha:     # the proof named this version
-                out.append((f"changed:{t['id']}:{f}:{file_sha(p)[:8]}", say('chat.check.changed_after_done', id=t['id'], f=f)))
+            later = any(o['id'] != t['id'] and o.get('ts', 0) > t.get('ts', 0) and any(norm_file(f) == norm_file(x) for x in o.get('files') or [])
+                        for o in board['tasks'])      # C2: a later task declares the file: it was changed on purpose (a shared contract document, 31 CHECKs)
+            if p.is_file() and file_sha(p) != sha and not later:     # the proof named this version
+                out.append((f"changed:{t['id']}:{f}", say('chat.check.changed_after_done', id=t['id'], f=f)))   # C2: once per task and file, not once per version
     flips = {}
     for m in items:
         if m.get('kind'):
@@ -3827,6 +3866,7 @@ def failures(room, now=None):
                 out.append((f"flip:{m['from']}:{version}:{m['n']}", say('chat.check.turned_a_no_into', from_=m['from'], version=version, n=m['n'])))
             flips[key] = 'yes' if yes else 'no'
     research_room = (room.dir / 'research' / 'contract.json').is_file()   # roles there are not independent opinions
+    any_plan = any(not m.get('kind') and plan_version(m.get('text', '')) is not None for m in items)
     for t in board['tasks']:
         if t.get('extra_files'):
             out.append((f"extra:{t['id']}", say('chat.check.changed_files_it_did', id=t['id'], owner=t['owner'], extra_files=', '.join(t['extra_files'][:8]))))
@@ -3837,9 +3877,10 @@ def failures(room, now=None):
             continue
         pct = re.search(r'(?<![\d/.,])(\d{1,3})\s?%', m.get('text', ''))      # the status's percentage is its first one
         full = (st and st.get('pct') == 100) or (not st and m.get('kind') in ('status', 'stato') and pct and pct.group(1) == '100')
-        if full and not (st and st.get('evidence')) and not has_artifact((st or {}).get('done', '') if st else m.get('text', '')):
+        said_st = ' '.join(' '.join(map(str, v)) if isinstance(v, list) else str(v or '') for v in (st.get(x) for x in ('done', 'files', 'step', 'next'))) if st else ''
+        if full and not (st and st.get('evidence')) and not has_artifact(said_st if st else m.get('text', '')):   # C4: the files it lists are its proof too
             out.append((f"claim:{m['from']}:{m['n']}", say('chat.check.says_without_evidence_which', from_=m['from'], n=m['n'])))
-        if m.get('after_read') and not research_room and brief(room).get('mode') != 'deliveries':
+        if m.get('after_read') and not research_room and brief(room).get('mode') != 'deliveries' and any_plan:   # C5: no PLAN ever: nothing to echo, a room of deliveries
             out.append((f"echo:{m['from']}", say('chat.check.wrote_its_first_position', from_=m['from'], n=m['n'])))
     real_since = 0
     for m in items:
@@ -3935,7 +3976,7 @@ def failures(room, now=None):
             except (OSError, ValueError):
                 continue
             left = k in gone and (gone[k].get('n', 0) if isinstance(gone[k], dict) else gone[k]) >= last      # it ended its run: the gone check says it
-            if mine and empty >= stays and not left and not room.idle_entry(k, items):
+            if mine and empty >= stays and not left and not room.idle_entry(k, items) and not busy_elsewhere(room, k, items):
                 out.append((f'taskidle:{k}:{last}', say('chat.check.task_idle', k=k, ids=', '.join(mine), minutes=empty * HOLD_WAIT // 60)))
         import cost
         for k, aid in room.roster().items():          # a run that ended on an API error (a network down): no idle, no hold saw it, and it holds work
@@ -3983,7 +4024,8 @@ def failures(room, now=None):
                 out.append((f"ctx:{k}:{ctx // 100_000}:{last}", say('chat.check.rotate_now', k=k, ctx=ctx // 1000, done=last, cmd=cmd)))
             else:
                 out.append((f"ctx:{k}:{ctx // 100_000}", say('chat.check.context_high', k=k, ctx=ctx // 1000)))
-        gap = state_gap(room, k, items, now) if ctx and ctx >= CTX_ROTATE else None      # as heavy as a rotation is advised (a compaction is near): is its state old?
+        gap = state_gap(room, k, items, now) if ctx and ctx >= CTX_ROTATE and not room.idle_entry(k, items) \
+            and not busy_elsewhere(room, k, items) else None      # as heavy as a rotation is advised (a compaction is near): is its state old? (C3: not while it waits: its context does not grow)
         if gap:
             args = dict(k=k, ctx=ctx // 1000, minutes=gap[0], when=gap[1], n=gap[2])
             out.append((f'oldstate:{k}:{ctx // 50_000}', say('chat.check.state_none', **args) if gap[0] is None else say('chat.check.state_old', **args)))
@@ -4006,7 +4048,7 @@ def failures(room, now=None):
             out.append((f"file:{f}:{','.join(sorted(who))}", say('chat.check.is_in_the_statuses', f=f, v2=say('chat.word.and').join(f'{k} (#{n})' for k, n in sorted(who.items())))))
     recent = items[-60:]
     for i, m in enumerate(recent):
-        if m.get('kind') or now - m.get('ts', now) < 180 or '?' not in m.get('text', ''):
+        if m.get('kind') or now - m.get('ts', now) < 180 or not asks(m.get('text', '')):
             continue                                  # an acknowledgement asks nothing: only a question waits for an answer
         for k in people:
             if k == m['from'] or not tags(m['text'], k):
@@ -5138,7 +5180,7 @@ def watch_line(m, users, whole=False):
             else 'VOTE-NO (LEAD REVIEW)' if any(not yes for _, yes in votes) else 'VOTE' if votes
             else 'CLOSED' if closing(m.get('text', ''))[0] else 'USER' if m.get('from') in users else 'MSG')
     cut_at = len(text) if whole else WATCH_CUT
-    return f"WATCH #{m['n']} {kind} {m['from']}: {text[:cut_at]}" + (' [...]' if len(text) > cut_at else '')
+    return f"WATCH #{m['n']} {kind} {m['from']}: {text if len(text) <= cut_at else cut(text, cut_at)}"   # B5: cut at a word, with its ellipsis
 
 
 IDLEFREE_AFTER = 120      # seconds an agent sleeps next to a free task before the harness gives it the task
@@ -5214,7 +5256,7 @@ def lead_saw(room, lead, lines, tail=524288):
             text = f.read().decode('utf-8', 'replace')
     except OSError:
         return False
-    frags = [json.dumps(' '.join(x.split())[:48])[1:-1] for x in lines if len(x) >= 16]
+    frags = [json.dumps(' '.join(x.split())[:48], ensure_ascii=False)[1:-1] for x in lines if len(x) >= 16]   # B3: the transcript is raw UTF-8: "è" escaped as è never matched, 9 lines came twice
     return any(fr in text for fr in frags)
 
 
@@ -5282,8 +5324,8 @@ def cmd_alerts(room, a):
     until, fixed = getattr(a, 'until_line', False) or stream, getattr(a, 'batch', None)
     if until:                                         # without --messages it delivered nothing for half an hour at a time
         a.messages = True
-    held, rush = [], []
-    shown, queued, taken = [], [0], [0]                           # the lines given to out() since the last hand-over; the last message they carry
+    held, rush, info_since = [], [], [0.0]
+    shown, queued, taken = [], [0], [0]                        # the lines given to out() since the last hand-over; the last message they carry
     relay_leads = [a.name] if a.name else room.config().get('self_names', [])[:1]   # the lead this relay speaks for: a message of another lead is news to it
     if not a.name and len(room.config().get('self_names', [])) > 1:
         print(say('chat.say.cmd_alerts.pass_as', name=relay_leads[0]), flush=True)
@@ -5308,6 +5350,8 @@ def cmd_alerts(room, a):
         """--until-line and --stream wake the lead only for what needs it (the user, a tag to it, a plan, a vote, a
         closing, a CHECK); the rest comes with it as a short digest, never as a wake of its own"""
         if until and not act:
+            if not info:
+                info_since[0] = time.time()
             info.append(' '.join(map(str, x)))
             shown.append(info[-1][:240])
             return
@@ -5325,13 +5369,18 @@ def cmd_alerts(room, a):
     def due():
         """a batch is ready: its digest goes out and --until-line ends (its exit is the wake); --stream writes the lot at
         once (one wake under Monitor) and goes on"""
-        if not spoke or time.time() - spoke[0] < batch():
+        cap = int(room.config().get('lead_info_max') or 0) * 60    # B4: lines that need no answer wait for a wake; past this they make one
+        if not spoke and not (cap and info and time.time() - info_since[0] >= cap):
+            return False
+        if spoke and time.time() - spoke[0] < batch():
             return False
         tail = [say('chat.say.cmd_alerts.info_digest', n=len(info), lines=' | '.join(l[:200] for l in info[-20:]))] if info else []
         if held or tail:
             print('\n'.join(held + tail), flush=True)
         if not stream and fixed is None:               # what the lead needs with the wake, so it runs no status of its own
             print(wake_summary(room), flush=True)
+        if not stream and relay_leads:                 # B1: the exit is the wake; the command to start it again is the last line, ready to copy
+            print(say('chat.say.cmd_alerts.restart', cmd=relay_command(room, relay_leads[0])), flush=True)
         hand_over()
         held.clear(), info.clear(), spoke.clear(), rush.clear()
         if not stream:
@@ -5360,6 +5409,8 @@ def cmd_alerts(room, a):
     if not (room.dir / f'cursor_{name}.txt').exists():
         old = [m['n'] for m in room.messages() if time.time() - float(m.get('ts') or 0) > 600]
         room.set_cursor(name, max(old, default=0))
+    if a.messages and relay_leads:                    # B2: what was handed to the lead already (by a relay it replaced, its hook, its monitor) is not shown again
+        taken[0] = max(taken[0], room.delivered(relay_leads[0]))
     owner, me = room.dir / f'relay{name}.owner', f'{os.getpid()} {time.time()}'
     if a.follow:
         write_atomic(owner, me)                       # the newest relay owns the place in the chat
@@ -5372,6 +5423,8 @@ def cmd_alerts(room, a):
             except OSError:
                 mine = True
             if not mine:
+                if queued[0]:                         # B2: what it printed reaches the lead with this exit: the newer relay must not show it again
+                    hand_over()
                 print(say('chat.say.cmd_alerts.relay_a_newer_relay'), flush=True)
                 return
         if a.follow and beat_every and time.time() - beat_at >= beat_every:
@@ -5425,7 +5478,7 @@ def cmd_alerts(room, a):
                         out(line, act=wake, flush=True, urgent=urgent)
                         said = time.time()
                     elif m['kind'] in ('status', 'idle'):
-                        quiet[m['from']] = (m['kind'], m.get('text', '').split(':', 1)[0][:12])
+                        quiet[m['from']] = (m['kind'], cut(m.get('text', '').split(':', 1)[0], 24))   # B5: 12 characters cut "rev Fabl" mid-word
                 if quiet and time.time() - said > 900:    # statuses only for 15 min: one line, so the relay is never mute
                     out(say('chat.say.cmd_alerts.quiet_digest', since=time.strftime('%H:%M', time.localtime(said)),
                               who='; '.join(f"{k} {p}{' idle' if kind == 'idle' else ''}" for k, (kind, p) in quiet.items())), act=False, flush=True)
