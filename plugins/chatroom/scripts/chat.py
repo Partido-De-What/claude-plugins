@@ -3596,6 +3596,24 @@ def cmd_spawn(room, a):
         for p, _, m, until in rows:
             print(f"{p:<16} {m:<44} until {time.strftime('%Y-%m-%d %H:%M', time.localtime(until))}")
         return print(say('chat.say.cmd_spawn.blocks_none') if not rows else say('chat.say.cmd_spawn.blocks_how'))
+    if a.pairs[:1] == ['priority']:                   # H15: spawn priority [set "1: a=9, b=8; 2: c=7" | clear]: the council asks these first
+        from spawn import consult as sc
+        if a.pairs[1:2] == ['set'] and len(a.pairs) > 2:
+            try:
+                prio = sc.parse_priority(' '.join(a.pairs[2:]))
+            except ValueError as exc:
+                sys.exit(say('chat.err.main.error', exc=exc))
+            sc.priority_path().parent.mkdir(parents=True, exist_ok=True)
+            write_atomic(sc.priority_path(), json.dumps(prio, indent=1))
+        elif a.pairs[1:2] == ['clear']:
+            sc.priority_path().unlink(missing_ok=True)
+            return print(say('chat.say.cmd_spawn.priority_cleared'))
+        prio = sc.load_priority()
+        if not prio:
+            return print(say('chat.say.cmd_spawn.priority_none'))
+        for i, tier in enumerate(prio['tiers'], 1):
+            print(f'{i}: ' + ', '.join(n + (f" ({prio['votes'][n]:g})" if n in prio.get('votes', {}) else '') for n in tier))
+        return print(say('chat.say.cmd_spawn.priority_how'))
     if a.pairs[:1] == ['context']:                    # exp-context: spawn context, the paper's measures per model and the mode each one is in
         from spawn import context
         return print('\n'.join(context.report()))
@@ -3648,7 +3666,10 @@ def cmd_spawn(room, a):
                 question = Path(question).read_text(encoding='utf-8')
             out = a.pairs[2] if len(a.pairs) == 3 else str(Path('council-' + time.strftime('%Y%m%d-%H%M')))
             n = a.n or 10
-            picked = sc.pick(10 ** 6, has_key=has_key, mem=mem)     # every model with a free route, smartest first: the spare ones take the place of those who do not answer
+            prio = sc.load_priority()
+            picked = sc.pick(10 ** 6, has_key=has_key, mem=mem, priority=prio)     # every model with a free route: the user's tiers first (H15), then the smartest; the spare ones take the place of those who do not answer
+            if prio:
+                print(say('chat.say.cmd_spawn.priority_used', names=', '.join(m['canonical'] for _, m in picked[:sum(len(t) for t in prio['tiers'])])))
         else:
             question, out = Path(a.pairs[1]).read_text(encoding='utf-8'), a.pairs[2]
             picked = sc.pick(a.top or 60, a.ids, a.openrouter, has_key=has_key, live=live, per_host=a.per_host, stealth=a.stealth,
@@ -7640,7 +7661,7 @@ def _main():
     if a.command == 'doctor':                            # no room needed: it checks the installation
         import doctor
         sys.exit(doctor.main(a.room, source=a.compare))
-    if a.command == 'spawn' and not a.room and a.pairs[:1] in (['caps'], ['blocks'], ['consult'], ['council'], ['context'], ['refresh']):
+    if a.command == 'spawn' and not a.room and a.pairs[:1] in (['caps'], ['blocks'], ['consult'], ['council'], ['context'], ['refresh'], ['priority']):
         return cmd_spawn(None, a)                        # I11: the host caps, the blocks and a question to the models never touch a room
     if a.command == 'heavy' and not a.room:              # the machine is one for every room: its queue needs no room
         return cmd_heavy(None, a)

@@ -66,16 +66,17 @@ STALE_S = 600                                                   # an old id whos
 
 def replaceable(room, name, old):
     """G1: the id the roster has for this name belongs to an agent that left (gone.json, letgo) or stopped (its transcript still for
-    STALE_S, or not on this machine): a relaunch under the same name pinged the dead one (OPUS, ANALISTA, stanza 36)"""
+    STALE_S): a relaunch under the same name pinged the dead one (OPUS, ANALISTA, stanza 36). An id with no transcript here
+    (another machine, Codex, a test) is not taken: it may be alive"""
     import chat
     got = chat.read_json(room.dir / 'gone.json', {}).get(name)
     if isinstance(got, dict) and got.get('aid') in (None, old):
         return True
     path = chat.agent_file(old)
     try:
-        return not path or time.time() - path.stat().st_mtime > STALE_S
+        return bool(path) and time.time() - path.stat().st_mtime > STALE_S
     except OSError:
-        return True
+        return False
 
 
 def note_type(d, aid, kind):

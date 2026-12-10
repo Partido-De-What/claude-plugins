@@ -237,9 +237,24 @@ def refresh(cat, provider_ids, list_models, now=None, force=False, progress=None
                                         'params_b': _params_b({'id': item['id'], 'description': item.get('description')})})
             m['routes'].append({'adapter': pid, 'model_id': item['id'], **{k: item.get(k) for k in ROUTE_KEYS},
                                 'ping': {'ok': True, 'ms': ms, 'at': now}})
+    merge_sizeless(models)
     cat['models'] = sorted((m for m in models.values() if m['routes']), key=order)
     cat['updated'] = now
     return cat
+
+
+def merge_sizeless(models):
+    """H16: a name without sizes ("nemotron-3-ultra" on Ollama, "nemotron-3.5-super-vl:free" on OpenRouter) is the sized model
+    ("nemotron-3-ultra-550b-a55b") when that is the only one: its routes join it, so one model has every host (it was listed twice,
+    the council saw two half models)"""
+    for key in [k for k in models if k == no_size(k) and models[k]['routes']]:
+        same = [k for k in models if k != key and no_size(k) == key]
+        if len(same) != 1:
+            continue
+        tgt = models[same[0]]
+        have = {(r['adapter'], r['model_id']) for r in tgt['routes']}
+        tgt['routes'] += [r for r in models[key]['routes'] if (r['adapter'], r['model_id']) not in have]
+        models[key]['routes'] = []
 
 
 def route_proof(m, r):

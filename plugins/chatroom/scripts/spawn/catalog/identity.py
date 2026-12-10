@@ -17,7 +17,8 @@ def canonical_id(model_id):
     """la chiave comune di un id di provider; '' per un id vuoto"""
     raw = str(model_id or '').strip().lower().lstrip('~')
     base = raw.rpartition('/')[2]
-    base = base.split('@')[0].split(':')[0]               # @data (Vertex), :free :batch :provider (OpenRouter, Hugging Face)
+    name, _, tag = base.split('@')[0].partition(':')      # @data (Vertex), :free :batch :provider (OpenRouter, Hugging Face)
+    base = name + (f'-{tag}' if re.fullmatch(r'[ae]?\d+(?:\.\d+)?[bmkt]', tag) else '')   # H16: Ollama's "gpt-oss:20b" and ":120b" are two models, not one
     base = re.sub(r'[._\s]+', '-', base).strip('-')
     for suffix in SERVING_SUFFIXES:
         if base.endswith(suffix):

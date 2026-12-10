@@ -32,6 +32,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+PARTIAL_EVERY = 30                                   # seconds between two saves of what a stream said so far (H2)
 MAX_OUT = 65536           # output asked of a host that does not say its own maximum
 MAX_CAP = 262144          # a truncated answer is asked again with twice the output, up to this
 STALL = (180.0, 300.0)    # C1: seconds a route may send no byte at all, and nothing but keep-alives (no text, thought or call), before it is left for another route
@@ -75,6 +76,55 @@ def mem_path():
     return layers.chatroom_dir() / 'spawn' / 'consult_memory.json'
 
 
+def priority_path():
+    import layers
+    return layers.chatroom_dir() / 'spawn' / 'council_priority.json'
+
+
+def load_priority():
+    """H15: the user's own order for the council: {'tiers': [[name, ...], ...], 'votes': {name: vote}}; {} when none"""
+    try:
+        d = json.loads(priority_path().read_text(encoding='utf-8'))
+        return d if isinstance(d, dict) and isinstance(d.get('tiers'), list) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def parse_priority(text):
+    """'1: muse-ember-1-1=9, step-5-preview=8; 2: qwen3-8-27b=6.5' -> {'tiers', 'votes'}; a tier number is optional"""
+    tiers, votes = [], {}
+    for part in [p for p in text.split(';') if p.strip()]:
+        part = re.sub(r'^\s*\d+\s*:', '', part)
+        names = []
+        for item in [x.strip() for x in part.split(',') if x.strip()]:
+            name, _, vote = item.partition('=')
+            name = name.strip().lower()
+            if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,80}', name):
+                raise ValueError(f'not a model name: {name!r}')
+            names.append(name)
+            if vote.strip():
+                votes[name] = float(vote.replace(',', '.'))
+        if names:
+            tiers.append(names)
+    if not tiers:
+        raise ValueError('no model named')
+    return {'tiers': tiers, 'votes': votes}
+
+
+def prioritize(models, prio):
+    """H15: the models of the user's tiers first, tier by tier, in its order; the rest after them as they were (smartest first).
+    A name matches a catalog key, or the key without its sizes (nemotron-3-ultra for nemotron-3-ultra-550b-a55b)"""
+    from spawn.catalog.identity import no_size
+    first, used = [], set()
+    for tier in prio.get('tiers') or []:
+        for name in tier:
+            m = next((m for m in models if m['canonical'] not in used and name in (m['canonical'], no_size(m['canonical']))), None)
+            if m:
+                first.append(m)
+                used.add(m['canonical'])
+    return first + [m for m in models if m['canonical'] not in used]
+
+
 def load_mem(path):
     try:
         got = json.loads(Path(path).read_text(encoding='utf-8'))
@@ -116,16 +166,24 @@ def _routes(m, has_key):
 
 
 def pick(top=60, ids=None, openrouter=False, catalog_models=None, has_key=None, live=None, per_host=None, stealth=False,
-         new_since=None, mem=None):
+         new_since=None, mem=None, priority=None):
     """the models to ask: [(prefix, model)]. From the catalog, smartest first: the first `top`, or the first `per_host` of every
     host with a key (a model picked for a host is asked there first); `stealth` adds the stealth models of OpenRouter's live list;
     `new_since` (YYYY-MM-DD) adds the models the consult never asked, or first asked since that day. Or a host and ids chosen by
     hand (`ids` = 'host:id,id'), or the live list of OpenRouter (`openrouter`)."""
-    if ids:
-        host, _, lst = ids.partition(':')
-        return [(host[:2].upper(), {'canonical': i.replace('/', '_').replace(':', '_'), 'aa': None,
-                                    'routes': [{'adapter': host, 'model_id': i, 'free': True}]}) for i in lst.split(',') if i]
-    live_rows = lambda rows: [('OR', {'canonical': m['id'].replace('/', '_').replace(':', '_'), 'aa': None, 'ctx': m.get('context_length'),
+    if ids:                                           # H9: 'host:id,id' or several hosts: 'host:id,id;host2:id' or 'host:id,host2:id2'
+        out, host = [], None
+        for part in [x.strip() for x in ids.replace(';', ',').split(',') if x.strip()]:
+            h, sep, i = part.partition(':')
+            if sep and h and re.fullmatch(r'[a-z][a-z0-9_]*', h) and (host is None or h != host or i):
+                if h in known_hosts() or host is None:
+                    host, part = h, i
+            if part:
+                out.append((host or '', part))
+        names = [i.replace('/', '_').replace(':', '_') for _, i in out]
+        return [('', {'canonical': n if names.count(n) == 1 else f'{n}@{h}', 'aa': None,    # H11: names as the council's, the host only when two share one
+                      'routes': [{'adapter': h, 'model_id': i, 'free': True}]}) for (h, i), n in zip(out, names)]
+    live_rows = lambda rows: [('', {'canonical': m['id'].replace('/', '_').replace(':', '_'), 'aa': None, 'ctx': m.get('context_length'),
                                       'routes': [{'adapter': 'open_router', 'model_id': m['id'], 'free': True, 'ctx': m.get('context_length')}]})
                               for m in rows]
     if openrouter:
@@ -134,6 +192,8 @@ def pick(top=60, ids=None, openrouter=False, catalog_models=None, has_key=None, 
     from spawn.catalog import catalog
     models = [m for m in sorted(catalog_models if catalog_models is not None else catalog.load()['models'], key=catalog.order)
               if _routes(m, has_key)]
+    if priority:                                      # H15: the council asks the user's own tiers first
+        models = prioritize(models, priority)
     if per_host:
         hosts, out, seen = {}, [], set()
         for m in models:
@@ -156,6 +216,15 @@ def pick(top=60, ids=None, openrouter=False, catalog_models=None, has_key=None, 
         out += [x for x in live_rows([m for m in live if 'stealth' in (str(m.get('name', '')) + str(m.get('description', ''))).lower()])
                 if x[1]['canonical'] not in have]
     return out
+
+
+def known_hosts():
+    """the provider names chat.py knows (an id can hold ':' too, as OpenRouter's ':free')"""
+    try:
+        from spawn.providers import catalog as providers
+        return set(providers.FREE)
+    except Exception:
+        return set()
 
 
 def quota_note(host, left, tokens_in, models):
@@ -335,7 +404,9 @@ class Consult:
         bits = [f"host {row['host']}", row['route'], f"{row['s']} s", f"finish {row['finish']}", f"{row['searches']} searches",
                 f"tools {row['tools']}"]
         u = row.get('usage') or {}
-        if u:
+        if u and row.get('usage_suspect'):            # H7: "usage in 0 out 1" for 30k characters: the host's count is wrong, an estimate instead
+            bits.append(f"usage not given by the host (about {self.tokens_in} in, {int((row.get('chars') or 0) / 3.2)} out, estimated)")
+        elif u:
             bits.append(f"usage in {u.get('prompt_tokens', '?')} out {u.get('completion_tokens', '?')}")
         notes = ''.join(f'\n> {x}' for x in row['notes'])
         return f"# {m['canonical']}\n\n{' · '.join(bits)}{notes}\n\n"
@@ -409,7 +480,8 @@ class Consult:
             if self.limiter is not None and self.limiter.is_out(r['adapter'], r['model_id']):
                 until = max((u for p, _, mm, u in self.limiter.blocks() if p == r['adapter'] and mm in (r['model_id'], '*')), default=0)
                 row['tries'].append({'host': r['adapter'], 'model_id': r['model_id'], 'kind': 'quota',
-                                     'detail': 'not tried: blocked by the limiter until ' + time.strftime('%Y-%m-%d %H:%M', time.localtime(until))})
+                                     'detail': 'not tried: blocked by the limiter until ' + time.strftime('%Y-%m-%d %H:%M', time.localtime(until))
+                                               + f" (fixed it on the host's site? chat.py spawn blocks --clear {r['adapter']})"})
                 continue
             ctx = r.get('ctx') or m.get('ctx')
             if ctx and self.tokens_in > ctx * 0.95:
@@ -449,10 +521,21 @@ class Consult:
         live = row['live']
         live.update(route=f'{host}:{mid}', think=0, text=0, searches=row['searches'], started=t0)
 
+        streamed, saved_at = [], [time.time()]
+
         def on_delta(kind, t):
             live['think' if kind == 'reasoning' else 'text'] = live.get('think' if kind == 'reasoning' else 'text', 0) + len(t)
+            if kind != 'reasoning':
+                streamed.append(t)
+                if time.time() - saved_at[0] >= PARTIAL_EVERY:       # H2: a consult stopped by hand kept nothing of the stream
+                    saved_at[0] = time.time()
+                    try:
+                        self.save(m, row, prefix, ''.join(streamed), partial=True)
+                    except OSError:
+                        pass
 
         while True:
+            streamed.clear()                          # a new request: its own stream
             stop, fired = threading.Event(), threading.Event()
             with self.lock:
                 self.stops.add(stop)
@@ -511,7 +594,7 @@ class Consult:
                     self.stops.discard(stop)
             calls = got.get('tool_calls') or []
             text, finish = (got.get('text') or '').strip(), got.get('finish')
-            row['usage'], row['finish'] = got.get('usage'), finish
+            row['usage'], row['finish'], row['usage_suspect'] = got.get('usage'), finish, bool(got.get('usage_suspect'))
             if calls and tools:                       # M1: the searches it asked for, then the answer
                 rounds += 1
                 if budget is not None:
@@ -566,6 +649,7 @@ class Consult:
         name = f"{prefix}{m['canonical']}" + ('.partial.md' if partial else '.md')
         if not partial:
             row['file'] = name
+            (self.out / f"{prefix}{m['canonical']}.partial.md").unlink(missing_ok=True)   # the whole answer came: the partial is done
         (self.out / name).write_text(self.head(m, {**row, 's': row['s'] if row['s'] is not None else '-',
                                                    'host': row['host'] or row['live'].get('route', '?').split(':')[0],
                                                    'route': row['route'] or row['live'].get('route', '')}) + text + '\n', encoding='utf-8')
@@ -588,6 +672,19 @@ class Consult:
             for line in estimate_lines(estimate_requests([(p, m) for _, p, m in todo], self.has_key, self.budget, need, self.mem, self.retry_dead),
                                        self.budget, need):
                 self.say(line)
+        if todo and self.limiter is not None:         # H12: the routes closed now, said before the round, not found in its outcome
+            hosts = {r['adapter'] for _, _, m in todo for r in m.get('routes', [])}
+            shut = [(p, mm, u) for p, _, mm, u in self.limiter.blocks() if p in hosts]
+            if shut:
+                self.say('closed now: ' + '; '.join(f"{p}{'' if mm == '*' else ' ' + mm} until {time.strftime('%H:%M', time.localtime(u))}" for p, mm, u in shut[:12])
+                         + (f' (+{len(shut) - 12})' if len(shut) > 12 else '') + ' · chat.py spawn blocks --clear HOST takes one off')
+        too_big = [m['canonical'] for _, _, m in todo if m.get('ctx') and self.tokens_in > m['ctx'] * 0.95]
+        if todo:                                      # H13: how big the question is, and who cannot read it, before a request goes out
+            self.say(f'the question is about {self.tokens_in:,} tokens' + (f'; too long for {len(too_big)} models: {", ".join(too_big[:8])}' if too_big else ''))
+        with self.lock:                               # H10: this round's state at once: a reader saw the last round's "failed" first
+            for n, prefix, m in todo:
+                self.rows[m['canonical']] = {'n': n, 'model': m['canonical'], 'status': 'waiting', 'notes': [], 'tries': [], 'live': {}}
+        self.write_state()
         stop_live = threading.Event()
 
         def live():
@@ -610,6 +707,9 @@ class Consult:
         finally:
             stop_live.set()
             save_mem(self.mem_file, self.mem)
+            with self.lock:                           # H10: models of the list never asked (the council had its answers) leave no row
+                for k in [k for k, x in self.rows.items() if x.get('status') == 'waiting']:
+                    del self.rows[k]
             self.write_state()
         return self.report()
 
@@ -672,8 +772,12 @@ def council(question, out, candidates, has_key, complete, n=10, say=print, **kw)
     brilliant ideas on the user's situation; a model that does not answer gives its place to the next one, until n answered"""
     rows = consult(COUNCIL.format(n=n, question=question.strip()), out, candidates, has_key, complete, say=say, need=n, **kw)
     good = [r for r in rows if r['status'] == 'ok']
+    votes = load_priority().get('votes') or {}
+    from spawn.catalog.identity import no_size
+    vote = lambda name: votes.get(name, votes.get(no_size(name)))
     index = [f'# Model council: {len(good)} of {n} advisers answered', '']
-    index += [f"- [{r['model']}]({r['file']}) ({r['route']}, {r['s']} s, {r['chars']} characters)" for r in good]
+    index += [f"- [{r['model']}]({r['file']}) ({r['route']}, {r['s']} s, {r['chars']} characters)"
+              + (f", your vote {vote(r['model']):g}" if vote(r['model']) is not None else '') for r in good]   # H15
     (Path(out) / 'COUNCIL.md').write_text('\n'.join(index) + '\n', encoding='utf-8')
     return rows
 

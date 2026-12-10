@@ -101,7 +101,7 @@ ok('6 the fresh prompt carries the last messages that concern it', 'THE LAST MES
 room = new_room('attempt')
 run(room, 'post', '--as', 'A', stdin='first')
 run(room, 'read', '--as', 'A')
-run(room, 'post', '--as', 'B', stdin='@A look at this')
+run(room, 'post', '--as', 'B', stdin='@A look at this: is it right?')   # 1.4.3 E1: a question holds a crossed post
 run(room, 'post', '--as', 'A', stdin='my text that crossed')
 evs = [json.loads(x) for x in (room / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
 ok('7 the refusal event carries the attempted text', any(e.get('kind') == 'refusal' and 'my text that crossed' in e.get('attempt', '') for e in evs), evs[-3:])
