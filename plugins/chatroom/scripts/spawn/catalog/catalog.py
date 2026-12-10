@@ -248,13 +248,17 @@ def merge_sizeless(models):
     ("nemotron-3-ultra-550b-a55b") when that is the only one: its routes join it, so one model has every host (it was listed twice,
     the council saw two half models)"""
     for key in [k for k in models if k == no_size(k) and models[k]['routes']]:
-        same = [k for k in models if k != key and no_size(k) == key]
+        same = [k for k in models if k != key and no_size(k) == key and models[k]['routes']]
         if len(same) != 1:
             continue
-        tgt = models[same[0]]
-        have = {(r['adapter'], r['model_id']) for r in tgt['routes']}
-        tgt['routes'] += [r for r in models[key]['routes'] if (r['adapter'], r['model_id']) not in have]
-        models[key]['routes'] = []
+        a, b = models[key], models[same[0]]
+        keep, drop = (a, b) if (a.get('aa') is not None and b.get('aa') is None) or len(a.get('scores') or []) > len(b.get('scores') or []) else (b, a)   # M1: the one with the scores stays
+        have = {(r['adapter'], r['model_id']) for r in keep['routes']}
+        keep['routes'] += [r for r in drop['routes'] if (r['adapter'], r['model_id']) not in have]
+        for f in ('aa', 'scores', 'strengths', 'areas_best', 'probe', 'profile', 'params_b'):
+            if keep.get(f) in (None, [], {}) and drop.get(f) not in (None, [], {}):
+                keep[f] = drop[f]
+        drop['routes'] = []
 
 
 def route_proof(m, r):

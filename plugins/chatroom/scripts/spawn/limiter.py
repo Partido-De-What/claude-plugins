@@ -455,7 +455,7 @@ class Limiter:
         wall, wide, one = time.time(), self._name(provider, key, model), (provider, fingerprint(key), model)
         until = (int(wall // 86400) + 1) * 86400 if errors.daily(err) else wall + (GONE_S if err.kind in ('not_found', 'forbidden') else err.retry_after or OUT_SHORT)
         with self.cond:
-            host_wide = err.kind == 'quota' and errors.daily(err)
+            host_wide = (err.kind == 'quota' and errors.daily(err)) or str(err.detail).startswith('an HTML error page')   # M2: a gateway down is the host's
             if err.kind in ('payment', 'account'):
                 paid = self.paid.setdefault(wide[:2], {})
                 paid[model] = wall + PAID_S

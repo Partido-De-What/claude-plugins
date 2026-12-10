@@ -109,6 +109,37 @@ ok('H15 the council index writes the user\'s vote', 'muse-ember-1-1' in idx and 
 r = subprocess.run([sys.executable, CHAT, 'spawn', 'priority', 'clear'], capture_output=True, env=env, timeout=120)
 ok('H15 spawn priority clear', r.returncode == 0 and sc.load_priority() == {})
 
+# fact-check H, A1: in a council the priority wins over the balance between hosts
+asked = []
+
+
+def record(host, mid, msgs, **kw):
+    asked.append(mid.split('/', 1)[1])
+    return got()
+
+
+hosts_models = [mk(f'strong{i}', [h], 90 - i) for i, h in enumerate(['groq', 'cerebras', 'gemini', 'mistral', 'cohere', 'groq', 'cerebras'])]
+pri = [mk('p1', ['groq'], 30), mk('p2', ['groq'], 20), mk('p3', ['groq'], 10)]
+prio2 = {'tiers': [['p1', 'p2', 'p3']], 'votes': {}}
+cands = [('', m) for m in sc.prioritize(hosts_models + pri, prio2)]
+sc.council('situation', BASE / 'a1', cands, lambda h: True, record, n=3, say=QUIET, mem=BASE / 'mem5.json')
+ok('A1 the three priority models of one host are the three asked, not one per host', sorted(asked[:3]) == ['p1', 'p2', 'p3'], asked)
+
+# M5: names as the catalog writes them, decimal commas
+pp = sc.parse_priority('1: Muse Ember 1.1=9, minimax-m3-1-flash=8,5; 2: qwen3.8-27b=6,5')
+ok('M5 "Muse Ember 1.1" and "qwen3.8-27b" become catalog names, "8,5" a vote', pp['tiers'] == [['muse-ember-1-1', 'minimax-m3-1-flash'], ['qwen3-8-27b']]
+   and pp['votes']['minimax-m3-1-flash'] == 8.5, pp)
+
+# M4: a stream that falls at once keeps its partial even before the 30 s mark
+sc.PARTIAL_EVERY = 30
+out = BASE / 'm4'
+sc.consult('q', out, [('', mk('M9', ['groq']))], lambda h: True, streams_then_dies, say=QUIET, mem=BASE / 'mem6.json')
+ok('M4 the partial is kept when the stream falls before 30 s', (out / 'M9.partial.md').is_file(), list(out.glob('*')))
+
+# M2: a 4xx HTML page keeps its meaning; a 5xx one is the host's
+e4 = errors.classify(401, '<html><head><title>401 Authorization Required</title></head></html>')
+ok('M2 an HTML 401 stays auth, shortened', e4.kind == 'auth' and '<html' not in e4.detail, (e4.kind, e4.detail))
+
 # H16: sizes stay apart; a name without sizes joins its only sized model
 ok('H16 Ollama gpt-oss:20b and :120b are two models', canonical_id('gpt-oss:20b') == 'gpt-oss-20b' and canonical_id('gpt-oss:120b') == 'gpt-oss-120b')
 ok('H16 :free is still no size', canonical_id('qwen/qwen3:free') == 'qwen3')
@@ -118,6 +149,11 @@ catalog.merge_sizeless(ms)
 ok('H16 the sizeless Nemotron 3 Ultra joins the sized one with its route', {r['adapter'] for r in ms['nemotron-3-ultra-550b-a55b']['routes']} == {'kilo', 'nvidia_nim', 'ollama_cloud'}
    and not ms['nemotron-3-ultra']['routes'])
 ok('H16 a sizeless name with two sized models stays as it is', ms['gpt-oss']['routes'])
+ms = {'nemotron-3-5-super-vl': {**mk('nemotron-3-5-super-vl', ['open_router']), 'aa': 26.5, 'scores': [1, 2]}, 'nemotron-3-5-super-vl-120b-a12b': mk('nemotron-3-5-super-vl-120b-a12b', ['nvidia_nim'])}
+ms['nemotron-3-5-super-vl-120b-a12b']['aa'] = None
+catalog.merge_sizeless(ms)
+ok('M1 the merge keeps the model that has the scores, with every route', ms['nemotron-3-5-super-vl']['aa'] == 26.5 and {r['adapter'] for r in ms['nemotron-3-5-super-vl']['routes']} == {'open_router', 'nvidia_nim'}
+   and not ms['nemotron-3-5-super-vl-120b-a12b']['routes'])
 
 print(f'\n{fails} FAIL' if fails else '\nall ok')
 sys.exit(1 if fails else 0)

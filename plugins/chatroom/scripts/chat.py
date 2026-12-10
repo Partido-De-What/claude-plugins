@@ -3698,7 +3698,9 @@ def cmd_spawn(room, a):
             prio = sc.load_priority()
             picked = sc.pick(10 ** 6, has_key=has_key, mem=mem, priority=prio)     # every model with a free route: the user's tiers first (H15), then the smartest; the spare ones take the place of those who do not answer
             if prio:
-                print(say('chat.say.cmd_spawn.priority_used', names=', '.join(m['canonical'] for _, m in picked[:sum(len(t) for t in prio['tiers'])])))
+                found = [m['canonical'] for _, m in picked if m.get('prio') is not None]
+                wanted = [n for t in prio['tiers'] for n in t]
+                print(say('chat.say.cmd_spawn.priority_used', names=', '.join(found) or '-') + (f" (not in the catalog: {', '.join(w for w in wanted if not any(w in (f, f.rsplit('-', 1)[0]) for f in found))})" if len(found) < len(wanted) else ''))
         else:
             question, out = Path(a.pairs[1]).read_text(encoding='utf-8'), a.pairs[2]
             picked = sc.pick(a.top or 60, a.ids, a.openrouter, has_key=has_key, live=live, per_host=a.per_host, stealth=a.stealth,

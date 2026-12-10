@@ -92,13 +92,14 @@ def load_priority():
 
 def parse_priority(text):
     """'1: muse-ember-1-1=9, step-5-preview=8; 2: qwen3-8-27b=6.5' -> {'tiers', 'votes'}; a tier number is optional"""
+    from spawn.catalog.identity import canonical_id
     tiers, votes = [], {}
     for part in [p for p in text.split(';') if p.strip()]:
         part = re.sub(r'^\s*\d+\s*:', '', part)
         names = []
-        for item in [x.strip() for x in part.split(',') if x.strip()]:
+        for item in [x.strip() for x in re.split(r',(?=\s*[^=,]+=|\s*[A-Za-z][^=,]*(?:,|$))', part) if x.strip()]:   # M5: "8,5" stays a vote
             name, _, vote = item.partition('=')
-            name = name.strip().lower()
+            name = canonical_id(name.strip().replace(' ', '-'))    # M5: "Muse Ember 1.1" and "qwen3.8-27b" as the catalog names them
             if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,80}', name):
                 raise ValueError(f'not a model name: {name!r}')
             names.append(name)
@@ -118,9 +119,10 @@ def prioritize(models, prio):
     first, used = [], set()
     for tier in prio.get('tiers') or []:
         for name in tier:
-            m = next((m for m in models if m['canonical'] not in used and name in (m['canonical'], no_size(m['canonical']))), None)
+            m = (next((m for m in models if m['canonical'] not in used and m['canonical'] == name), None)
+                 or next((m for m in models if m['canonical'] not in used and no_size(m['canonical']) == name), None))   # B3: the exact name first
             if m:
-                first.append(m)
+                first.append({**m, 'prio': len(first)})     # A1: the rank the council keeps whatever the host
                 used.add(m['canonical'])
     return first + [m for m in models if m['canonical'] not in used]
 
@@ -307,6 +309,11 @@ def _next(rest, hosts_of, used):
     """Q3: of the models waiting, the one whose host has been given the fewest models so far, the smartest of them (the list is
     in order of wit): (its index, its host). A model that goes to a host nobody was sent to yet always comes before one that
     goes to a host already used, so five strong models of one host are not asked one after the other while the rest wait"""
+    pr = [(item[2]['prio'], i) for i, item in enumerate(rest) if item[2].get('prio') is not None]
+    if pr:                                            # H15, A1: the user's tiers come first, whatever the host; the balance is for the rest
+        i = min(pr)[1]
+        hosts = hosts_of(rest[i][2]) or ['']
+        return i, min(hosts, key=lambda h: used.get(h, 0))
     best = None
     for i, item in enumerate(rest):
         hosts = hosts_of(item[2]) or ['']
@@ -531,7 +538,7 @@ class Consult:
                     saved_at[0] = time.time()
                     try:
                         self.save(m, row, prefix, ''.join(streamed), partial=True)
-                    except OSError:
+                    except (OSError, UnicodeError):      # B2: a lone surrogate must not fail the request
                         pass
 
         while True:
@@ -549,6 +556,11 @@ class Consult:
                                     **({'max_wait': RATE_SWITCH, **({'stall': self.stall} if self.stall else {})} if more else {}))
             except Exception as exc:                  # one route failing must not stop the others: why it fell is kept
                 kind, detail = _kind_of(exc), ' '.join(str(getattr(exc, 'detail', exc)).split())
+                if streamed and not fired.is_set():   # M4: what the stream said before it fell is kept (the 30 s mark may not have come)
+                    try:
+                        self.save(m, row, prefix, ''.join(streamed), partial=True)
+                    except (OSError, UnicodeError):
+                        pass
                 if kind == 'budget':                  # Q4: the question used its requests: not the route's fault, nothing remembered of it
                     row['tries'].append({'host': host, 'model_id': mid, 'kind': 'budget', 'detail': detail[:300], 's': round(time.time() - t0)})
                     return False
@@ -678,7 +690,8 @@ class Consult:
             if shut:
                 self.say('closed now: ' + '; '.join(f"{p}{'' if mm == '*' else ' ' + mm} until {time.strftime('%H:%M', time.localtime(u))}" for p, mm, u in shut[:12])
                          + (f' (+{len(shut) - 12})' if len(shut) > 12 else '') + ' · chat.py spawn blocks --clear HOST takes one off')
-        too_big = [m['canonical'] for _, _, m in todo if m.get('ctx') and self.tokens_in > m['ctx'] * 0.95]
+        ctx_of = lambda m: m.get('ctx') or max((r.get('ctx') or 0 for r in m.get('routes', [])), default=0)   # M3: the window is the routes'
+        too_big = [m['canonical'] for _, _, m in todo if ctx_of(m) and self.tokens_in > ctx_of(m) * 0.95]
         if todo:                                      # H13: how big the question is, and who cannot read it, before a request goes out
             self.say(f'the question is about {self.tokens_in:,} tokens' + (f'; too long for {len(too_big)} models: {", ".join(too_big[:8])}' if too_big else ''))
         with self.lock:                               # H10: this round's state at once: a reader saw the last round's "failed" first

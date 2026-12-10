@@ -131,10 +131,13 @@ def retry_after(headers):
 def classify(status, body='', headers=None):
     """ProviderError for an HTTP answer that is not a success; body is its text (JSON or not)"""
     text = body if isinstance(body, str) else str(body)
-    if re.match(r'\s*(?:<!doctype html|<html|<head|<body)', text, re.I):   # H6: a gateway's error page (xKiro 521): upstream, its title only
+    if re.match(r'\s*(?:<!doctype html|<html|<head|<body)', text, re.I):   # H6: a gateway's error page (xKiro 521): its title only, never the page
         title = re.search(r'<title>([^<]{0,120})', text, re.I)
-        return ProviderError('overloaded' if status in (502, 503, 504, 520, 521, 522, 523, 524, 529) else 'upstream', status, retry_after(headers) or 600.0,
-                             f"an HTML error page (status {status}{': ' + title[1].strip() if title else ''})")
+        short = f"an HTML error page (status {status}{': ' + title[1].strip() if title else ''})"
+        if status is None or status >= 500:          # M2: the host's own trouble; a 4xx keeps its meaning (auth, too large, not found, rate)
+            ra = retry_after(headers)
+            return ProviderError('overloaded' if status in (502, 503, 504, 520, 521, 522, 523, 524, 529) else 'upstream', status, 600.0 if ra is None else ra, short)
+        text = short
     wait = retry_after(headers)
     if wait is None and _RETRY_DELAY.search(text):
         wait = float(_RETRY_DELAY.search(text)[1])
