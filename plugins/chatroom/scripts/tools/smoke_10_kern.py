@@ -391,11 +391,7 @@ if section('K16'):
     for n in range(1, 5):
         (d / 'runs' / str(n) / 'artifacts').mkdir(parents=True)
         os.utime(d / 'runs' / str(n) / 'artifacts', (1000 + n, 1000 + n))
-    old, research.ARTIFACT_RUNS = research.ARTIFACT_RUNS, 2
-    try:
-        research._keep_artifacts({'artifacts': ['out']}, w, d, 5, 0)
-    finally:
-        research.ARTIFACT_RUNS = old
+    research._keep_artifacts({'artifacts': ['out'], 'policy': {'artifact_runs': 2}}, w, d, 5, 0)   # 1.4.3 R4: pruning only when the contract asks
     left = sorted(p.parent.name for p in (d / 'runs').glob('*/artifacts'))
     ok('K16 pruning keeps the keep and the newest runs', left == ['1', '4', '5'], left)
 

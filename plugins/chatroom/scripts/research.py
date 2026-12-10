@@ -3650,7 +3650,7 @@ def _cmd(room, a):
         on = (rest[:1] or ['on'])[0] != 'off'
         _edit(room, lambda c2, s2: s2.__setitem__('drain', on))
         _log(room, a.name, 'drain', {'on': on})
-        return post(say('kernel.drain.on' if on else 'kernel.drain.off'))
+        return post(say('kernel.drain.on') if on else say('kernel.drain.off'))
     if act == 'amend':
         return post(amend(room, a.name, a.evaluate, a.budget_min, a.max_evals, a.result_file, getattr(a, 'build', None),
                           getattr(a, 'build_min', None), getattr(a, 'repeats', None), getattr(a, 'min_gain', None),

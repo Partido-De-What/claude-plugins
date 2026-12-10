@@ -560,7 +560,7 @@ WAITS_RE = re.compile(r'\b(?:aspetto|attendo|resto in attesa|in attesa d|waiting
 
 def busy_elsewhere(room, k, items=None):
     """C3: why k has empty turns on purpose, or '': a heavy job of its own holds or waits for the machine ('heavy'), a kernel run of its
-    own is queued or going ('run'), or its latest line says it waits ('wait': "aspetto la scelta di Adrian", a structured waits_on).
+    own is queued or going ('run'), or its latest line says it waits ('wait': "aspetto la scelta dell'utente", a structured waits_on).
     22 CHECKs "holds T10 and does nothing for 27 minutes" were agents with a job in the heavy queue or waiting on purpose"""
     here = str(Path(room.dir).resolve())
     try:

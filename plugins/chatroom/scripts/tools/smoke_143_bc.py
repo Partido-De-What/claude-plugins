@@ -196,4 +196,4 @@ run(room, 'post', '--as', 'B', stdin='I read A first, here is mine: TREND.md')
 ok('C5 a room without plans gets no echo CHECK', not [k for k, _ in chat.failures(chat.Room(room)) if k.startswith('echo:')])
 
 print(f'\n{fails} FAIL' if fails else '\nall ok')
-sys.exit(1 if fails else 0
+sys.exit(1 if fails else 0)

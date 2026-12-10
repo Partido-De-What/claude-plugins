@@ -206,4 +206,4 @@ ok('MCP research action=campaign args="brief 0.2"', not err and 'Pre-registratio
 ok('N2 an interval across the threshold is inconclusive', campaign.decide_values([-0.04, -0.06, -0.05, -0.07, -0.03], -0.05, 'min')[0] == 'inconclusive')
 
 print(f'\n{fails} FAIL' if fails else '\nall ok')
-sys.exit(1 if fails else 0
+sys.exit(1 if fails else 0)
