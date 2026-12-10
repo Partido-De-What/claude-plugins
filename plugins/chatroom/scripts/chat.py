@@ -7651,7 +7651,9 @@ def _main():
     p.add_argument('--json', help='research propose-idea/direction/verdict: a JSON file or text (else stdin)')
     p.add_argument('--question', help='research panel: the question for the free models (a file or text)')
     p.add_argument('--models', help='research panel: free model ids to ask, in this order, comma separated (default: all, smartest first)')
-    p.add_argument('--keep', help='research init: folders of the worktree the kernel never cleans (data the evaluator needs), comma separated')
+    p.add_argument('--keep', help='research init/amend: folders of the worktree the kernel never cleans (data the evaluator needs), comma separated')
+    p.add_argument('--policy', action='append', help='research amend: a limit of the kernel, key=value (repeat it): artifact_runs, artifact_max_mb, similar, idea_rules, queue_retry_max, s_max, crash_max, hold_max_min, wait_minutes, log_tail_mb, machine_lock')
+    p.add_argument('--replace', action='store_true', help='research queue: this attempt takes the place of the worker\'s own older one in the queue')
     p.add_argument('--result-file', dest='result_file', action='store_const', const=True, default=None,
                    help='research init/amend: the sealed evaluator writes "METRIC: value" to $CHATROOM_RESULT; only that counts')
     p.add_argument('--no-result-file', dest='result_file', action='store_const', const=False,

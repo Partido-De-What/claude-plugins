@@ -56,6 +56,24 @@ IDLE_ASSIGN_MIN = 20      # minutes after an assign with no run of that worker: 
 KERNEL = (0, 11, 2)      # written into the state: an older kernel (another install, an MCP server not restarted) refuses it
 AUX_BASE, SMOKE_BASE = 100000, 200000   # numbers of evidence and smoke runs: never the same as an attempt's (at most 100000)
 NO_HOOKS = str(Path(__file__).resolve().parent / '.no-git-hooks')   # a folder that does not exist: git finds no hooks there
+POLICY = {'artifact_runs': 0, 'artifact_max_mb': 0, 'similar': 0.5, 'idea_rules': 1, 'queue_retry_max': 0, 's_max': S_MAX,
+          'crash_max': CRASH_MAX, 'hold_max_min': 120, 'wait_minutes': 0, 'log_tail_mb': 64, 'machine_lock': 'machine'}
+# R4: artifacts never pruned (0); R5: no cap (0), what is not copied is said; R6: similar ideas refused above 0.5 (0: a warning only),
+# idea_rules 0 drops the gap/analogy turn and the three-method rule; R7: a queued run never dropped (0); R10: s_max 0 = off;
+# R18: crash_max 0 = never paused; R17: a worker's device hold; R11: research wait until done (0); R20: the log tail read;
+# R12: the lock a measure takes ('machine' for this PC, a name per resource, 'none' for a remote evaluator)
+GIT_TIMEOUT = int(os.environ.get('CHATROOM_GIT_TIMEOUT') or 1800)   # R19: a worktree add on a big repository took more than 600 s
+
+
+def _pol(c, key):
+    """one limit of the kernel: the contract's policy, else its default"""
+    v = (c or {}).get('policy', {}).get(key, POLICY[key])
+    try:
+        return type(POLICY[key])(v)
+    except (TypeError, ValueError):
+        return POLICY[key]
+
+
 SECRET_ENV = ('OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GITHUB_TOKEN', 'GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')
 
 
@@ -92,7 +110,7 @@ def _git(cwd, *args, check=True, ident=None):
         pre += ['-c', f'user.name={ident}', '-c', f'user.email={re.sub(r"[^A-Za-z0-9]", "", ident).lower() or "kernel"}@chatroom.invalid',
                 '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false']
     try:
-        r = subprocess.run(['git', *pre, *args], cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
+        r = subprocess.run(['git', *pre, *args], cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT)
     except subprocess.TimeoutExpired:
         raise ValueError(say('kernel._git.git_ran_over_s', args=' '.join(args)))
     out = (r.stdout + r.stderr).decode('utf-8', errors='replace').strip()
@@ -253,7 +271,8 @@ def _state(room):
 def max_run_seconds(c):
     """the longest one evaluate call can take: the build, then every repeated measure at its limit, plus the git work"""
     build = (c.get('build_s') or 2 * c['budget_s']) if c.get('build') else 0
-    return build + 2 * c['budget_s'] * max(1, int(c.get('repeats') or 1)) + 120
+    measure = 2 * c['budget_s'] * max(1, int(c.get('repeats') or 1))
+    return build + 2 * measure + 2 * c['budget_s'] + 120     # R15: a keep near the best is measured again (replica) and paired: a live run was killed
 
 
 def _build_env(room, c):
@@ -520,7 +539,7 @@ def _info_check(info, reference, have=()):
 
 def amend(room, by, evaluate=None, budget_min=None, max_evals=None, result_file=None, build=None, build_min=None,
           repeats=None, min_gain=None, final=None, guards=None, reason=None, provenance=None, precheck=None, build_dir=None, final_dry=None,
-          artifacts=None, info=None, reference=None):
+          artifacts=None, info=None, reference=None, policy=None, keep=None):
     """the lead changes the contract: budgets at any time; what is measured and how only before a baseline is kept (a
     crashed baseline is fixed this way, not by starting over)"""
     if by not in room.user_names():
@@ -589,6 +608,22 @@ def amend(room, by, evaluate=None, budget_min=None, max_evals=None, result_file=
     if final_dry is not None:                             # it only checks the final can start: at any time
         c['final_dry'] = final_dry.strip()
         said.append(say('kernel.final_dry.set', cmd=c['final_dry'] or '-'))
+    if policy:                                            # N12: the kernel's limits, in the contract; a limit never judges a run, so at any time
+        for pair in policy:
+            k, sep, v = str(pair).partition('=')
+            if not sep or k not in POLICY:
+                raise ValueError(say('kernel.policy.bad', pair=pair, keys=', '.join(POLICY)))
+            try:
+                c.setdefault('policy', {})[k] = type(POLICY[k])(v)
+            except ValueError:
+                raise ValueError(say('kernel.policy.bad', pair=pair, keys=', '.join(POLICY)))
+        said.append(say('kernel.policy.set', spec=json.dumps(c['policy'], ensure_ascii=False)))
+    if keep is not None:                                  # R14: data folders the clean before and after each run leaves alone; at any time
+        new = [k.strip().replace('\\', '/').strip('/') + '/' for k in keep if k.strip().strip('/.')]
+        if any(k.split('/')[0] in ('..', '.git') or k == c['program'] + '/' for k in new):
+            raise ValueError(say('kernel.init.keep_names_folders_inside'))
+        c['keep'] = sorted(set(c.get('keep', [])) | set(new))
+        said.append(say('kernel.policy.keep', keep=', '.join(c['keep'])))
     if artifacts is not None:                             # what is copied after a run never judges it: at any time
         c['artifacts'] = _artifact_paths(artifacts)
         said.append(say('kernel.artifacts.set', paths=', '.join(c['artifacts']) or '-'))
@@ -650,7 +685,15 @@ def _check_work(c, wk):
 def _clean(work, c):
     """remove every untracked or ignored file but the kept data folders; never stops a run: a file still held by a
     leftover process (Windows) is reported, not fatal"""
-    args = ['clean', '-ffdxq'] + [x for k in c.get('keep', []) for x in ('-e', '/' + k)]
+    excl = [x for k in c.get('keep', []) for x in ('-e', '/' + k)]
+    gone = _git(work, 'clean', '-ndx', *excl, check=False)   # R14: what it is about to remove, written down first
+    if gone.strip():
+        try:
+            with open(Path(c.get('work') or work).parent / 'runs' / 'cleaned.log', 'a', encoding='utf-8') as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {work}\n{gone}\n")
+        except OSError:
+            pass
+    args = ['clean', '-ffdxq'] + excl
     out = _git(work, *args, check=False)
     if (Path(work) / '.gitmodules').is_file():         # nothing a run leaves inside a submodule reaches the next one
         sm = _git(work, 'submodule', 'foreach', '--quiet', '--recursive', 'git reset -q --hard && git clean -ffdxq', check=False)
@@ -1031,25 +1074,42 @@ def _keep_artifacts(c, work, d, n, since):
                 if f.is_symlink() or not f.is_file() or f.stat().st_mtime < since - 1:
                     continue
                 total += f.stat().st_size
-                if total > ARTIFACT_MAX:
+                cap = _pol(c, 'artifact_max_mb') * 1024 * 1024
+                if cap and total > cap:                    # R5: said in the run's folder, never silent
+                    dest.mkdir(parents=True, exist_ok=True)
+                    (dest / 'NOT_COPIED.txt').write_text(f'over artifact_max_mb ({int(cap // 1024 ** 2)} MB) at {f}: the rest stays in the worktree\n', encoding='utf-8')
                     return
                 to = dest / f.relative_to(work)
                 to.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(f, to)
         keep = {r.split('\t')[0] for r in (Path(d) / 'results.tsv').read_text(encoding='utf-8').splitlines()[1:] if r.split('\t')[3:4] == ['keep']}
         old = sorted((p for p in (Path(d) / 'runs').glob('*/artifacts') if p.parent.name.isdigit()), key=lambda p: p.stat().st_mtime)
-        for p in old[:-ARTIFACT_RUNS]:                    # the newest runs and every keep stay; the rest is pruned
+        keep_runs = _pol(c, 'artifact_runs')
+        for p in old[:-keep_runs] if keep_runs else ():  # R4: 0 (the default) keeps every run's artifacts; N runs: the newest N and every keep
             if p.parent.name not in keep:
                 shutil.rmtree(p, ignore_errors=True)
     except OSError:
         pass
 
 
+def _tail(path, mb):
+    """R20: the last mb MB of a log (a training log of hundreds of MB was read whole at every repeat)"""
+    try:
+        with open(path, 'rb') as f:
+            size = f.seek(0, 2)
+            f.seek(max(0, size - int(mb * 1024 * 1024)))
+            return f.read().decode('utf-8', errors='replace')
+    except OSError:
+        return ''
+
+
 def _measure(c, work, d, n, env, log, on_start=None, enough=None):
     """_measure_free under the machine's lock: another room's build or test must not run beside a measure"""
     from machine import machine_lock
     since = time.time()
-    with machine_lock(f'research run {n} in {work}'):
+    import contextlib
+    name = _pol(c, 'machine_lock')
+    with (contextlib.nullcontext() if name == 'none' else machine_lock(f'research run {n} in {work}', name=name)):   # R12: per resource, or none for a remote evaluator
         out = _measure_free(c, work, d, n, env, log, on_start, enough)
     _keep_artifacts(c, work, d, n, since)                 # a crash too: its output is what the failure is read from
     return out
@@ -1069,7 +1129,7 @@ def _measure_free(c, work, d, n, env, log, on_start=None, enough=None):
         mark.unlink(missing_ok=True)                      # a build cut off halfway proves nothing
         code, s = _run(c['build'], work, log, c.get('build_s') or 2 * c['budget_s'], env, on_start=on_start)
         secs += s
-        text = log.read_text(encoding='utf-8', errors='replace')
+        text = _tail(log, _pol(c, 'log_tail_mb'))
         if code == 0:
             mark.write_text(sha, encoding='utf-8')        # the same program next time needs no forced rebuild
         if code != 0:
@@ -1091,7 +1151,7 @@ def _measure_free(c, work, d, n, env, log, on_start=None, enough=None):
                        on_start=on_start)
         secs += s
         c['_slow'] = max(c['_slow'], s)
-        text = log.read_text(encoding='utf-8', errors='replace')
+        text = _tail(log, _pol(c, 'log_tail_mb'))
         out = text[start:] if len(text) >= start else text
         for line in re.findall(r'^\s*protocol\s*:\s*(.+?)\s*$', out, re.MULTILINE | re.IGNORECASE):
             if line not in protocol:                          # the same protocol in every repeat counts once
@@ -1419,7 +1479,7 @@ def _evaluate(room, name, desc, idea, kind, of, seed, extra_env=None, cls=None, 
             raise ValueError(say('kernel._evaluate.a_fix_run_needs', name=name))
         if fix and not wk.get('best'):
             raise ValueError(say('kernel._evaluate.a_fix_corrects_a'))
-        if wk.get('since_evidence', 0) >= S_MAX and c.get('roles'):
+        if _pol(c, 's_max') and wk.get('since_evidence', 0) >= _pol(c, 's_max') and c.get('roles'):
             raise ValueError(say('kernel._evaluate.attempts_without_any_evidence', S_MAX=S_MAX))
     if phase >= 2 and not explore:
         for rel, sha in c['sealed'].items():
@@ -1629,7 +1689,7 @@ def _evaluate(room, name, desc, idea, kind, of, seed, extra_env=None, cls=None, 
             w['programs'] = (w.get('programs', []) + [{'n': n, 'sha': program_sha}])[-500:]
             w['since_evidence'] = w.get('since_evidence', 0) + 1
             w['crashes'] = w.get('crashes', 0) + 1 if status == 'crash' else 0
-            if w['crashes'] >= CRASH_MAX:
+            if _pol(c, 'crash_max') and w['crashes'] >= _pol(c, 'crash_max'):
                 w['paused'] = True
             if fix:
                 w['fix_ok'] = None                         # one allowed fix, one run
@@ -1798,16 +1858,16 @@ def propose_idea(room, by, data):
         raise ValueError(say('kernel.propose_idea.the_idea_lacks') + ', '.join(missing) + say('kernel.propose_idea.prior_work_may_be'))
     if data['changes'] not in ('question', 'method', 'both'):
         raise ValueError(say('kernel.propose_idea.changes_question_method_or'))
-    if data['mode'] != st['next_mode']:
+    if _pol(c, 'idea_rules') and data['mode'] != st['next_mode']:
         raise ValueError(say('kernel.propose_idea.the_next_idea_is', next_mode=st['next_mode']) + (
             say('kernel.propose_idea.what_is_missing_or') if st['next_mode'] == 'gap'
             else say('kernel.propose_idea.a_solution_taken_from')))
     text = _idea_text(data)
     near = max(((_similarity(text, _idea_text(i)), i['id']) for i in st['ideas']), default=(0.0, None))
-    if near[0] > SIMILAR:
+    if _pol(c, 'similar') and near[0] > _pol(c, 'similar'):   # R6: policy similar=0 lets planned sweeps in (alfa 0.25 / 0.5 / 1)
         raise ValueError(say('kernel.propose_idea.too_close_to_similarity', near=near[1], v2=format(near[0], '.2f')))
     recent = [i['changes'] for i in st['ideas'] if i['status'] != 'rejected'][-3:]
-    if len(recent) == 3 and all(x == 'method' for x in recent) and data['changes'] == 'method':
+    if _pol(c, 'idea_rules') and len(recent) == 3 and all(x == 'method' for x in recent) and data['changes'] == 'method':
         raise ValueError(say('kernel.propose_idea.three_ideas_in_a'))
 
     def apply(c2, s2):
@@ -2128,7 +2188,7 @@ def hold(room, by, minutes, reason, for_room=None):
     if not reason:
         raise ValueError(say('kernel.hold.say_what_for_reason'))
     minutes = float(minutes or 0)
-    top = 720 if by in room.user_names() else 120
+    top = 720 if by in room.user_names() else _pol(_load(room, 'contract.json'), 'hold_max_min')   # R17
     if not (0 < minutes <= top):
         raise ValueError(say('kernel.hold.minutes_how_long_more', top=top))
     _release_fallen(room)
@@ -2316,7 +2376,7 @@ def _queue_edit(room, fn):
     return room.locked(run)
 
 
-def queue(room, by, desc, idea=None, kind='attempt', after=None, of=None, seed=None, env=None, cls=None, level=None):
+def queue(room, by, desc, idea=None, kind='attempt', after=None, of=None, seed=None, env=None, cls=None, level=None, replace=False):
     """a worker queues its next run: the kernel starts it, detached, when the evaluator is free (and after att-N, when
     given), so the run outlives the agent that asked for it, and a line tagging the worker tells it the outcome. The run
     measures the worktree as it is when it starts"""
@@ -2332,7 +2392,7 @@ def queue(room, by, desc, idea=None, kind='attempt', after=None, of=None, seed=N
     cls, level = _mark(cls, level)
     entry = {'by': by, 'desc': desc, 'idea': idea, 'kind': kind or 'attempt', 'after': after, 'of': of, 'seed': seed,
              'env': env or {}, 'cls': cls, 'level': level, 'ts': time.time()}
-    mine = (kind or 'attempt') in ('attempt', 'fix')    # a worker's own next attempt replaces its older one; planned runs pile up
+    mine = replace and (kind or 'attempt') in ('attempt', 'fix')    # R13: attempts pile up; only --replace takes the place of its own older one
 
     def add(q):
         q[:] = [x for x in q if not (mine and x['by'] == by and x.get('kind', 'attempt') in ('attempt', 'fix'))] + [entry]
@@ -2444,16 +2504,15 @@ def _requeue(room, lead, x, why):
     """a queued run that could not start for the machine's sake goes back to the front, due again in QUEUE_RETRY_S; its
     author is told at the first refusal and every sixth try after it"""
     tries = x.get('tries', 0) + 1
-    if tries > QUEUE_RETRY_MAX:
+    qmax = _pol(_load(room, 'contract.json'), 'queue_retry_max')
+    if qmax and tries > qmax:                         # R7: 0 (the default) keeps it in the queue, said every sixth try
         _log(room, x['by'], 'queue-retry', {'desc': x['desc'][:100], 'tries': tries, 'gave_up': True, 'why': why})
-        room.append(lead, f"@{x['by']} " + say('kernel.queue.retry_gave_up', desc=x['desc'][:80], tries=QUEUE_RETRY_MAX), 'board')
+        room.append(lead, f"@{x['by']} " + say('kernel.queue.retry_gave_up', desc=x['desc'][:80], tries=qmax), 'board')
         return
     again = {**x, 'tries': tries, 'retry_at': time.time() + QUEUE_RETRY_S}
-    own = x.get('kind', 'attempt') in ('attempt', 'fix')
 
     def back(q):
-        if not (own and any(y['by'] == x['by'] and y.get('kind', 'attempt') in ('attempt', 'fix') for y in q)):   # a newer run of its author replaces it
-            q.insert(0, again)
+        q.insert(0, again)                            # R13: a newer attempt of its author does not replace it: it goes back in front
     _queue_edit(room, back)
     _log(room, x['by'], 'queue-retry', {'desc': x['desc'][:100], 'tries': tries, 'why': why})
     if tries == 1 or tries % 6 == 0:
@@ -2470,7 +2529,8 @@ def wait_runs(room, runs=None, minutes=None, poll=5):
     first, listed, quiet = len(_state(room)[1]['attempts']), bool(_queue(room)), 0
     if not runs and not listed:
         return say('kernel.wait.nothing')
-    end = time.time() + 60 * (minutes or WAIT_MINUTES)
+    minutes = minutes or _pol(_load(room, 'contract.json'), 'wait_minutes') or 0
+    end = time.time() + 60 * minutes if minutes else float('inf')   # R11: no limit by default: a run of hours is waited for
     while True:
         c, st = _state(room)
         new = st['attempts'][first:]
@@ -2479,7 +2539,7 @@ def wait_runs(room, runs=None, minutes=None, poll=5):
         if why:
             lines = '\n'.join(say('kernel.wait.line', n=a['n'], kind=a['kind'], status=a['status'], by=a.get('worker', ''),
                                   metric='-' if a['metric'] is None else format(a['metric'], '.6g'), desc=a['desc'][:80]) for a in new)
-            return say(f'kernel.wait.{why}', n=len(new), want=runs or '-', minutes=minutes or WAIT_MINUTES) + (f'\n{lines}' if lines else '')
+            return say(f'kernel.wait.{why}', n=len(new), want=runs or '-', minutes=minutes or '-') + (f'\n{lines}' if lines else '')
         time.sleep(poll)
 
 
@@ -2518,7 +2578,7 @@ def run_queue(room, poll=15):
                     return None if _holdq(room) else 'empty'   # a line for the GPU keeps the runner: it hands the GPU over, expiries included
                 ready = next((x for x in q if (not x.get('after') or x['after'] in done) and x.get('retry_at', 0) <= time.time()), None)
                 held = _gpu_hold(room)
-                if not ready or _run_alive(room) or st.get('pending') or (held and held['by'] != ready['by']):
+                if not ready or st.get('drain') or _run_alive(room) or st.get('pending') or (held and held['by'] != ready['by']):   # R22: drain
                     return None
                 q.remove(ready)
                 return ready
@@ -3584,12 +3644,20 @@ def _cmd(room, a):
         return post(round_close(room, a.name, getattr(a, 'decision', None), a.text or a.desc, getattr(a, 'round', None)))
     if act == 'relaunch':
         return print(relaunch(room))
+    if act == 'drain':                                    # R22: before an update or a restart: runs going finish, no new one starts
+        if a.name not in room.user_names():
+            raise ValueError(say('kernel.drain.lead'))
+        on = (rest[:1] or ['on'])[0] != 'off'
+        _edit(room, lambda c2, s2: s2.__setitem__('drain', on))
+        _log(room, a.name, 'drain', {'on': on})
+        return post(say('kernel.drain.on' if on else 'kernel.drain.off'))
     if act == 'amend':
         return post(amend(room, a.name, a.evaluate, a.budget_min, a.max_evals, a.result_file, getattr(a, 'build', None),
                           getattr(a, 'build_min', None), getattr(a, 'repeats', None), getattr(a, 'min_gain', None),
                           getattr(a, 'final', None), getattr(a, 'guard', None), getattr(a, 'reason', None),
                           getattr(a, 'provenance', None), getattr(a, 'precheck', None), getattr(a, 'build_dir', None),
-                          getattr(a, 'final_dry', None), getattr(a, 'artifacts', None), info=getattr(a, 'info', None), reference=getattr(a, 'reference', None)))
+                          getattr(a, 'final_dry', None), getattr(a, 'artifacts', None), info=getattr(a, 'info', None), reference=getattr(a, 'reference', None),
+                          policy=getattr(a, 'policy', None), keep=split(getattr(a, 'keep', None)) if getattr(a, 'keep', None) else None))
     if act == 'roles':
         return post(roles(room, a.name, rest))
     if act == 'allow-fix' and rest:
@@ -3605,7 +3673,8 @@ def _cmd(room, a):
                            getattr(a, 'type', None) or 'explorer', a.force))
     if act == 'queue':
         return post(queue(room, a.name, a.desc, getattr(a, 'idea', None), getattr(a, 'kind', None), getattr(a, 'after', None),
-                          getattr(a, 'of', None), getattr(a, 'seed', None), getattr(a, 'env', None), getattr(a, 'cls', None), getattr(a, 'level', None)))
+                          getattr(a, 'of', None), getattr(a, 'seed', None), getattr(a, 'env', None), getattr(a, 'cls', None), getattr(a, 'level', None),
+                          bool(getattr(a, 'replace', False))))
     if act == 'shelve':
         return post(shelve(room, a.name, a.text or a.desc, getattr(a, 'cls', None), getattr(a, 'level', None), getattr(a, 'value', None)))
     if act == 'unshelve' and rest:
