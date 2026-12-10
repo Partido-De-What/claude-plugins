@@ -6,6 +6,8 @@ Each check builds its own room in a temporary config dir. Nothing waits a fixed 
 only timers are guards that fail a check that would otherwise hang.
 Run: python -X utf8 smoke_137_r.py [section ...]    (sections: w s3 s6 s8 s9 s4 c2; none = all)
 SMOKE_SCRIPTS=DIR runs it against another copy of the scripts (the 1.3.6 one, to see the checks of the defects fail first)."""
+import atexit
+import shutil
 import copy
 import json
 import os
@@ -19,6 +21,7 @@ from pathlib import Path
 HERE = Path(os.environ.get('SMOKE_SCRIPTS') or Path(__file__).resolve().parent.parent)
 sys.path.insert(0, str(HERE))
 CFG = tempfile.mkdtemp(prefix='s137r_')
+atexit.register(shutil.rmtree, CFG, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = CFG
 os.environ['HOME'] = os.environ['USERPROFILE'] = CFG      # the catalog and the keys are read from here: never the real ones
 import chat  # noqa: E402

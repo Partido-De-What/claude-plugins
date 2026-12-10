@@ -1,5 +1,7 @@
 """1.0 R4: the relay does not wake the lead for a message it read itself, keeps its place until the lines are handed over, and the room
 waits for the restart after a clean exit before it says the relay is off. Run: python -X utf8 smoke_10_r4.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10r4_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

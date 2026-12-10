@@ -1,5 +1,7 @@
 """1.0 R3: a line counts as delivered to the lead when its relay has put it in front of it (not when it was queued), and it
 comes again when no command of the lead follows. Run: python -X utf8 smoke_10_r3.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10r3_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

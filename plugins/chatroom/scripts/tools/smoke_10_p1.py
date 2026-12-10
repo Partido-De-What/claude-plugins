@@ -1,5 +1,7 @@
 """1.0 P1: less noise. An idle that repeats the report of the author's last message is cut to its first line and the number of that message;
 the queue's "run done" line for the agent is a pointer to the run's own line, not a copy of it. Run: python -X utf8 smoke_10_p1.py"""
+import atexit
+import shutil
 import json
 import os
 import sys
@@ -8,6 +10,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10p1_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

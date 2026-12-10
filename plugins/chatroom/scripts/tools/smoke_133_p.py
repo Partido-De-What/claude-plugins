@@ -1,5 +1,7 @@
 """1.3.3: the faults P1-P7 of room 37 and its double wake. Synthetic rooms, nothing goes out.
 Run: python -X utf8 smoke_133_p.py"""
+import atexit
+import shutil
 import io
 import json
 import contextlib
@@ -12,6 +14,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 BASE = Path(tempfile.mkdtemp(prefix='smoke133_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 os.environ['CHATROOM_NO_UPDATE_CHECK'] = '1'

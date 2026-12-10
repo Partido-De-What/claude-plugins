@@ -1,5 +1,7 @@
 """1.0 A5+A6: `alerts --from NAME` (the sentinel on one author), `spawn consult` (one question to many models, with a fake provider),
 `sources` (the register of what the room read). Run: python -X utf8 smoke_10_a5.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -11,6 +13,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10a5_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)
@@ -80,7 +83,7 @@ ok('every answer is a file', sorted(f.name for f in (BASE / 'out').glob('*.md'))
 ok('a failing route falls to the next of the same model', rows[1]['host'] == 'hostA' and 'quota' in json.dumps(rows[1]['tries']), rows)
 ok('the state file lists both', len(json.loads((BASE / 'out' / 'stato.json').read_text(encoding='utf-8'))) == 2)
 ids = sc.pick(5, ids='hostA:org/a,org/b')
-ok('--ids picks a host and its models', [m['routes'][0]['model_id'] for _, m in ids] == ['org/a', 'org/b'] and ids[0][0] == 'HO', ids)
+ok('--ids picks a host and its models', [m['routes'][0]['model_id'] for _, m in ids] == ['org/a', 'org/b'] and ids[0][0] == '' and ids[0][1]['routes'][0]['adapter'] == 'hostA', ids)   # 1.4.3 H11: no host prefix
 short = sc.consult('q', BASE / 'out2', picked[:1], has_key, lambda *a, **k: {'text': 'no'}, say=lambda x: None)
 ok('an answer under 400 characters is not kept', not short[0]['host'] and not list((BASE / 'out2').glob('*.md')), short)
 

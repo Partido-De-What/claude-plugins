@@ -1,6 +1,7 @@
 """0.19.9 T19b: the manifest of the plugin files and the recovery of hand edits from an old installed copy (manifest.py).
 Everything runs in a temporary folder with its own fake Claude home and a fake marketplace repo; nothing real is read or written.
 CHATROOM_RELEASE=1 also checks that manifest.json of this plugin is the one its files give now.   Run: python tools/smoke_0199_manifest.py"""
+import atexit
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199man_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 C = BASE / 'claude'
 os.environ['CLAUDE_CONFIG_DIR'] = str(C)
 os.environ['HOME'] = os.environ['USERPROFILE'] = str(BASE / 'home')

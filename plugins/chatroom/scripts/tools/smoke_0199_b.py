@@ -1,6 +1,7 @@
 """0.19.9 BRIO: B2 roster written by the PreToolUse hook, B4 `post "text"`, B5 status turn 'stopped', B6 inbox marks of a lead.
 Fake CLAUDE_CONFIG_DIR, a temp room: nothing real is read or written. Run: python smoke_0199_b.py
 (CHATROOM_SCRIPTS = the scripts folder, default: this file's parent; against an older one the new checks FAIL)"""
+import atexit
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199b_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['HOME'] = os.environ['USERPROFILE'] = str(BASE)
 os.environ['CHATROOM_RELAUNCHED'] = '1'               # no uv environment built under the fake folder at every run (1-2 minutes)

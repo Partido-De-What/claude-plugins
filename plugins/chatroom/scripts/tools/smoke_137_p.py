@@ -1,5 +1,7 @@
 """1.3.7 round 2, HOST: the plugin's own frictions seen in room host-137 (INTOPPI.md), each with a test that failed before its fix.
 Synthetic rooms only, no network. Run: python -X utf8 smoke_137_p.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -9,6 +11,7 @@ from pathlib import Path
 
 SCRIPTS = Path(os.environ.get('CHATROOM_SCRIPTS') or Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke137p_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

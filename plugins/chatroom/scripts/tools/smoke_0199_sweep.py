@@ -3,6 +3,7 @@ whose starter is dead), and ends it with its children only after a yes. Run: pyt
 The processes here are fakes (a file called chat.py that sleeps, with `serve --room R --port P` on its command line) under a temp folder;
 every `--yes` is limited with --room, so a real viewer of this machine can never be touched. HOME is a fake config dir.
 Every pid the test starts is ended with its tree at the end, whatever happened; the fakes also end by themselves after 5 minutes."""
+import atexit
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199s_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)
 sys.path.insert(0, SCRIPTS)

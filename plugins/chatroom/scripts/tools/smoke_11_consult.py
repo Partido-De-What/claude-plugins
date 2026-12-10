@@ -1,5 +1,7 @@
 """1.1: spawn consult with no budget of its own, the faults of the consult report of 21/11 (B0-B10, M1-M11) and the model council.
 Every provider here is fake: nothing goes out. Run: python -X utf8 smoke_11_consult.py"""
+import atexit
+import shutil
 import json
 import os
 import sys
@@ -10,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 BASE = Path(tempfile.mkdtemp(prefix='smoke11_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 from spawn import consult as sc, errors, web  # noqa: E402
 from spawn.limiter import Limiter  # noqa: E402

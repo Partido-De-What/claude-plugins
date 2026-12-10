@@ -1,5 +1,8 @@
+import atexit
+import shutil
 import os, sys, json, time, tempfile, subprocess, pathlib
 tmp = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, tmp, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = tmp; os.environ['CHATROOM_RELAUNCHED'] = '1'
 here = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(here))

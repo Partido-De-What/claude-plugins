@@ -175,7 +175,7 @@ def pick(top=60, ids=None, openrouter=False, catalog_models=None, has_key=None, 
         out, host = [], None
         for part in [x.strip() for x in ids.replace(';', ',').split(',') if x.strip()]:
             h, sep, i = part.partition(':')
-            if sep and h and re.fullmatch(r'[a-z][a-z0-9_]*', h) and (host is None or h != host or i):
+            if sep and h and re.fullmatch(r'[A-Za-z][\w-]*', h) and (host is None or h != host or i):
                 if h in known_hosts() or host is None:
                     host, part = h, i
             if part:

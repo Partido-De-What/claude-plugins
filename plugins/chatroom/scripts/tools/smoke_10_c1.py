@@ -1,5 +1,7 @@
 """1.0 C1+C2: the models of a quota provider (xKiro, Z.ai) are free when its /usage shows a quota open, and the line before a big
 round names the providers skipped for no key and those that failed. Run: python -X utf8 smoke_10_c1.py"""
+import atexit
+import shutil
 import os
 import sys
 import tempfile
@@ -7,6 +9,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10c1_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

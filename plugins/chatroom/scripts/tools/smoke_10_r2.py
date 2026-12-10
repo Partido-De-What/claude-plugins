@@ -1,6 +1,8 @@
 """1.0 R2: lead_pace held back even a tag to the lead that declares a block (15 min of a stopped viewer), and it ignored the phase of a
 research room. Now such a tag wakes the lead at once, and in phase 2 (runs) the pace is lead_pace_runs.
 Run: python -X utf8 smoke_10_r2.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -11,6 +13,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10r2_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'      # a fresh config dir has no uv environment yet: relaunching into it costs a minute
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

@@ -1,5 +1,7 @@
 """1.0 V2+V6: the marketplace file carries the plugin's version and the doctor says when it does not; the proofs of spawn/bench
 (researcher, sources, strengths) pass and read and write nothing of the user's own files. Run: python -X utf8 smoke_10_v2.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 PLUGIN = Path(SCRIPTS).parent
 BASE = Path(tempfile.mkdtemp(prefix='smoke10v2_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

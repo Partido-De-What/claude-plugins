@@ -4,6 +4,8 @@ Sections: hooks (ctxhook, squeeze, cost self-tests), wait (I8: a role that waits
 idle status), address (I1), collapse (A1-A3), gate (A5), useful (I5), handover (A4 and the archive), recall (I6), checks
 (I3 rotate at a dead cache, B2 notebook --fresh, C2 the LEAD draft), chapter (I2).
 Run: python -X utf8 smoke_14_ctx.py [section ...]"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -16,6 +18,7 @@ from pathlib import Path
 HERE = Path(os.environ.get('SMOKE_SCRIPTS') or Path(__file__).resolve().parent.parent)
 sys.path.insert(0, str(HERE))
 CFG = tempfile.mkdtemp(prefix='s14ctx_')
+atexit.register(shutil.rmtree, CFG, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = CFG
 os.environ['HOME'] = os.environ['USERPROFILE'] = CFG
 import chat  # noqa: E402

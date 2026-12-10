@@ -1,5 +1,7 @@
 """1.0 S7+S8: an agent that left with nothing in hand and is silent for hours leaves the roster (it returns with its next command); read_by
 does not wait for it; the status says the call budget is per agent. Run: python -X utf8 smoke_10_s7.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10s7_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

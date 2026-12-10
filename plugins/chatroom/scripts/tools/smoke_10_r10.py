@@ -1,5 +1,7 @@
 """1.0 R10: after a compaction `read` said "no new messages" (the place had moved on): `read --last N` and `read --since #n` give
 the messages back without moving anyone's place. Run: python -X utf8 smoke_10_r10.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -9,6 +11,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10r10_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'      # a fresh config dir has no uv environment yet: relaunching into it costs a minute
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

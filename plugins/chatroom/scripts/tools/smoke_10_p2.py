@@ -1,6 +1,8 @@
 """1.0 P2: a draft held back ("crossed") was lost when another post of the same agent went through (one file for each name, and a
 successful post deleted every file of the name). Now each held text has its own file, and a post removes only its own.
 Run: python -X utf8 smoke_10_p2.py"""
+import atexit
+import shutil
 import json
 import os
 import re
@@ -11,6 +13,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10p2_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

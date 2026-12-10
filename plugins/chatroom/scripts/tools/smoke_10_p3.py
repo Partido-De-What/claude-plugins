@@ -1,6 +1,8 @@
 """1.0 P3: a typed post (status, finding) goes through with the numbers it `missed`: an agent that posts only statuses and then waits or
 works never read the tag (wait said "no new messages", the tag stayed unread). Now the next command of the author brings them again, once.
 Run: python -X utf8 smoke_10_p3.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -11,6 +13,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10p3_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

@@ -1,5 +1,7 @@
 """1.0 S4: `pause` / `resume`: a paused room says no CHECK, counts no fall, hands no task, and resume forgets the gone marks.
 Run: python -X utf8 smoke_10_s4.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10s4_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

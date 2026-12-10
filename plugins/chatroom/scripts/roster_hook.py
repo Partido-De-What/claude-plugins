@@ -50,18 +50,22 @@ def main():
         return
     import chat
     room = chat.Room(d)
+    retired = {str(x.get('agent')) for x in chat.read_json(d / 'roster.retired.json', []) if isinstance(x, dict)}
+    if aid in retired:
+        return                                                  # P2: a retired agent still calling as its old name does not take it back
     old = room.roster().get(name)
-    if old and old != aid and not replaceable(room, name, old):
+    if old and old != aid and old not in retired and not replaceable(room, name, old):
         return                                                  # a live agent keeps its name: the new one is someone else's
     room.update_roster(lambda ro: ro.__setitem__(name, aid))
     if old and old != aid:                                      # G1: kept apart, out of the pings (the relaunched agent took the name)
         path = d / 'roster.retired.json'
         chat.write_atomic(path, json.dumps(chat.read_json(path, []) + [{'name': name, 'agent': old, 'replaced_by': aid}], indent=2))
+        (d / 'counters' / f'{name}.json').unlink(missing_ok=True)   # P5: the new agent's call budget starts at zero, as with `roster`
     if kind:
         note_type(d, aid, kind)
 
 
-STALE_S = 600                                                   # an old id whose transcript has not moved for this long is a stopped agent
+STALE_S = 1800                                                  # an old id whose transcript has not moved for this long is a stopped agent (P3: a tool call of 10 minutes is not)
 
 
 def replaceable(room, name, old):
@@ -70,7 +74,7 @@ def replaceable(room, name, old):
     (another machine, Codex, a test) is not taken: it may be alive"""
     import chat
     got = chat.read_json(room.dir / 'gone.json', {}).get(name)
-    if isinstance(got, dict) and got.get('aid') in (None, old):
+    if isinstance(got, dict) and got.get('aid') in (None, old) and not chat.resumed_since_gone(room, name, got):   # P3: resumed since: alive
         return True
     path = chat.agent_file(old)
     try:

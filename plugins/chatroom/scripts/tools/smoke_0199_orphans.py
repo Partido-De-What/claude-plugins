@@ -2,6 +2,7 @@
 On Windows a viewer started by a Python older than 3.14 is a chain (uv, the environment's python, the real one): killing the top left
 the other three alive, 35 `serve` in one night. The job object of chat.job_for_children() ends them with the top.
 HOME is a fake config dir: nothing is written in ~/.claude."""
+import atexit
 import json
 import os
 import shutil
@@ -15,6 +16,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199o_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)
 sys.path.insert(0, SCRIPTS)

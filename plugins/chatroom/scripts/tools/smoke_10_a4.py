@@ -1,6 +1,8 @@
 """1.0, A4: topic profiles. A room bound to a topic keeps what it learns in the topic's own store; the next room on the same
 topic starts with it in its prompts; a room on another topic does not see it; every change can be taken back.
 Run: python -X utf8 smoke_10_a4.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10a4_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

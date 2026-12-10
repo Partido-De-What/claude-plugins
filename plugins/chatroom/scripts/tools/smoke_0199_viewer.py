@@ -4,6 +4,7 @@ drop the connection; the user's message and the common room's message must come 
 at the end and the port must be free. (T24 added `me, began = procs.add(...)` in cmd_serve, which hid the viewer's me():
 every route that calls it answered TypeError 'dict' object is not callable, and no test looked.)
 Run: python -X utf8 smoke_0199_viewer.py   (CHATROOM_SCRIPTS = the scripts folder to test)"""
+import atexit
 import json
 import os
 import shutil
@@ -18,6 +19,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199v_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 ENV = {**os.environ, 'CLAUDE_CONFIG_DIR': str(BASE / 'claude'), 'HOME': str(BASE), 'USERPROFILE': str(BASE), 'CHATROOM_RELAUNCHED': '1', 'PYTHONUTF8': '1'}
 CHAT = str(Path(SCRIPTS) / 'chat.py')
 fails = 0

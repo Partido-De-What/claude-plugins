@@ -1,6 +1,7 @@
 """1.3.7 HOST: catalog of hosts (H1 no key, H2 new hosts, H5 not free any more, H6 free = pair host+model), privacy notice (H3),
 the function index (H7), the CLI arm (H4, H8). No network: fake hosts (httpx.MockTransport) and fake executables.
 Run: python -X utf8 smoke_137_h.py"""
+import atexit
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke137h_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_SECRETS'] = str(BASE / 'secrets')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
@@ -180,6 +182,7 @@ ok('H6 a route that answered a real try long ago says how long ago', 'ago' in ca
 from spawn import panel  # noqa: E402
 class _Room:                                     # the panel only asks a room for its config
     dir = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, dir, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
     config = staticmethod(lambda: {})
 
 

@@ -1,5 +1,7 @@
 """S1: an idle agent that holds the shared device (research hold) is not told to end its turn by `wait`.
 Run: python scripts/tools/smoke_10_s1.py   (the stop hook's side of the rule is in `python scripts/hold.py --prova`)"""
+import atexit
+import shutil
 import contextlib
 import io
 import json
@@ -11,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 base = Path(tempfile.mkdtemp(prefix='s1_'))
+atexit.register(shutil.rmtree, base, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(base / 'c')
 (base / 'c' / 'chatroom').mkdir(parents=True)
 room = base / 'room'

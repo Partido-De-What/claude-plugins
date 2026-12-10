@@ -1,5 +1,7 @@
 """D6 of the skill workshop (skills_d6.py): candidates, derive/suggest/improve jobs (never a real claude), diff, promote with backup,
 dismiss. Nothing outside a temp folder is touched. Run: python tools/smoke_019_d6.py"""
+import atexit
+import shutil
 import hashlib
 import json
 import os
@@ -11,6 +13,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke019d6_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 C = BASE / 'claude'
 os.environ['CLAUDE_CONFIG_DIR'] = str(C)
 os.environ['CHATROOM_SKILLS_DIR'] = str(BASE / 'dl')

@@ -1,5 +1,7 @@
 """1.3.2: the faults D1-D9 of the demo room of 23/11. Synthetic rooms and fake providers, nothing goes out.
 Run: python -X utf8 smoke_13_d.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 BASE = Path(tempfile.mkdtemp(prefix='smoke13d_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 os.environ['CHATROOM_NO_UPDATE_CHECK'] = '1'

@@ -2,6 +2,8 @@
 MCP board with an id) showed only the last two: a lead lost half of a hand-over note. Now a note is kept up to NOTE_MAX characters,
 `board T<n>` prints every note whole, and the compact `board --all` stays short (each of the last two notes cut at a word).
 A fake room in a temp dir, a fake HOME: nothing real is read or written.  Run: python -X utf8 tools/smoke_0199_d38.py"""
+import atexit
+import shutil
 import os
 import subprocess
 import sys
@@ -10,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199d38_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 for k in ('HOME', 'USERPROFILE'):
     os.environ[k] = str(BASE / 'home')
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'home' / '.claude')

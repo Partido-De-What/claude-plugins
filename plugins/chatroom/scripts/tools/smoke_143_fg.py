@@ -93,6 +93,16 @@ r.update_roster(lambda ro: ro.update(B='ac10123456789cc'))
 hook('roster_hook.py', {'agent_id': 'ad00123456789dd', 'tool_name': 'Bash', 'tool_input': {'command': f'python "{CHAT}" read --as B --room "{room.as_posix()}"'}})
 ok('G1 a live B keeps its id', chat.Room(room).roster().get('B') == 'ac10123456789cc', chat.Room(room).roster())
 
+# P2: a retired id never takes its name back
+(room / 'roster.retired.json').write_text(json.dumps([{'name': 'A', 'agent': 'a1d0123456789aa'}]), encoding='utf-8')
+r.update_roster(lambda ro: ro.pop('A', None))
+hook('roster_hook.py', {'agent_id': 'a1d0123456789aa', 'tool_name': 'Bash', 'tool_input': {'command': f'python "{CHAT}" read --as A --room "{room.as_posix()}"'}})
+ok('P2 the retired A calling as A is not written back in the roster', chat.Room(room).roster().get('A') != 'a1d0123456789aa', chat.Room(room).roster())
+
+# P1: the mod's summary is ASCII JSON
+src = (SCRIPTS / 'chat.py').read_text(encoding='utf-8')
+ok('P1 /summary.json is sent as ASCII JSON', "json.dumps(body, ensure_ascii=True), 'application/json" in src)
+
 # E10: a mistyped quick command of the lead is refused, not posted as words
 room = new_room('comandi')
 c, o = run(room, 'post', '--as', 'LEAD', '/sconosciuto')

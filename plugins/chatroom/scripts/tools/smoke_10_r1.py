@@ -1,6 +1,8 @@
 """1.0 R1: the relay of a lead delivers the messages of a second lead. self_names lists every lead of the room, so the relay of
 LEAD skipped what LEAD2 wrote (a whole room followed through an outside sentinel). Only the lead that runs the relay is skipped.
 Run: python -X utf8 smoke_10_r1.py"""
+import atexit
+import shutil
 import argparse
 import contextlib
 import io
@@ -13,6 +15,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10r1_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'      # a fresh config dir has no uv environment yet: relaunching into it costs a minute
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

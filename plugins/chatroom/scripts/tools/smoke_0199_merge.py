@@ -2,6 +2,7 @@
 lost in silence: a clean merge keeps both changes (old copy backed up), a conflict leaves the old copy in use and says "needs a
 merge" once, with the command ready; `merge --accept` closes it. locales/<lang>.json is merged key by key.
 Fake CLAUDE_CONFIG_DIR and HOME, temp folders, git needed. Run: python smoke_0199_merge.py   (CHATROOM_SCRIPTS = the scripts folder)"""
+import atexit
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 TMP = Path(tempfile.mkdtemp(prefix='smoke0199merge_'))
+atexit.register(shutil.rmtree, TMP, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(TMP / 'claude')
 os.environ['HOME'] = os.environ['USERPROFILE'] = str(TMP)
 sys.path.insert(0, SCRIPTS)

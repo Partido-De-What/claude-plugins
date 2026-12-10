@@ -2,6 +2,8 @@
 a git marketplace served on localhost: update said "already at the latest version" while a newer one was pushed, until `claude plugin
 marketplace update` ran). So apply refreshes the marketplace first, and never says "updated" when the tool changed nothing.
 The tool is a stub that behaves like the real one; nothing real is read or written.  Run: python tools/smoke_0199_d12.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -11,6 +13,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199d12_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 C = BASE / 'claude'
 os.environ['CLAUDE_CONFIG_DIR'] = str(C)
 os.environ['CHATROOM_SKILLS_DIR'] = str(BASE / 'dl')

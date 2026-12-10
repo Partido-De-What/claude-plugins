@@ -1,5 +1,7 @@
 """0.19.9, area A (auto-harness): one test per bug of BUG-0.19.5.md, each failing on 0.19.0 and passing here.
 Run: python -X utf8 smoke_0199_a.py   (ONLY=A1 runs one). HOME is a fake config dir: nothing is written in ~/.claude"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199a_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)
 sys.path.insert(0, SCRIPTS)

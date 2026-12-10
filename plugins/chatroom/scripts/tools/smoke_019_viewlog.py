@@ -1,4 +1,6 @@
 """POST /viewlog (viewlog.py): unit and over HTTP. Run: python tools/smoke_019_viewlog.py"""
+import atexit
+import shutil
 import json
 import os
 import socket
@@ -13,6 +15,7 @@ from pathlib import Path
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 CHAT = str(Path(SCRIPTS) / 'chat.py')
 BASE = Path(tempfile.mkdtemp(prefix='smoke019vl_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 sys.path.insert(0, SCRIPTS)
 import chat      # noqa: E402
 import viewlog   # noqa: E402

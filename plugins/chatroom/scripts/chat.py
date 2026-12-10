@@ -715,6 +715,32 @@ def turn_state(room, items, k, gone, roster):
     return ('held' if ended else 'waiting') if room.in_wait(k) else 'stopped' if ended else 'working'
 
 
+def resume_plan(room):
+    """I3: after the app or the PC restarted: what of this room is down (its relay, its viewer, its agents, its research) and
+    the exact command for each. After a restart relays, viewer and agents were dead and nothing said what to start again"""
+    import procs
+    items, roster, gone = room.messages(), room.roster(), gone_numbers(room)
+    lead = (room.config().get('self_names') or ['LEAD'])[0]
+    chat_py, here = Path(__file__).resolve().as_posix(), room.dir.resolve()
+    use(room.config().get('lang'))
+    out = [say('chat.say.resume.head', room=here.as_posix())]
+    if relay_down(room):
+        out.append(say('chat.say.resume.relay', cmd=relay_command(room, lead)))
+    if not any(e.get('kind') == 'serve' and e.get('room') and Path(e['room']).resolve() == here for e in procs.running()):
+        out.append(say('chat.say.resume.viewer', cmd=f'python "{chat_py}" serve --room "{here.as_posix()}" --port 8765'))
+    board = Board(room).load()
+    for k, aid in roster.items():
+        state = turn_state(room, items, k, gone, roster)
+        if state in ('stopped', 'closed') and not is_shut(room, items):
+            mine = [t['id'] for t in board['tasks'] if t['owner'] == k and t['state'] == 'taken']
+            out.append(say('chat.say.resume.agent', k=k, aid=aid, ids=', '.join(mine) or '-'))
+    if (room.dir / 'research' / 'state.json').is_file():
+        out.append(say('chat.say.resume.research', cmd=f'python "{chat_py}" research relaunch --room "{here.as_posix()}" --as {lead}'))
+    if len(out) == 1:
+        out.append(say('chat.say.resume.all_up'))
+    return '\n'.join(out)
+
+
 def wake_summary(room):
     """one line with a wake: the board, who waits for the lead, who is idle, the next wake. A lead ran two or three
     commands after each wake to learn this, each one reading its whole context again"""
@@ -1978,7 +2004,8 @@ def post_text(a, room=None):
     """the text of a post: the words after `post` (post --as ME "text"), else stdin (a heredoc); a tty with neither is ''.
     --resend: the text held the last time a post of this name was refused (B7: it was written again by hand)"""
     if getattr(a, 'resend', False) and room is not None:
-        held = room.dir / 'drafts' / f'{a.name}.txt'
+        kept = room.dir / 'drafts' / f'{a.name}.status.txt'      # E2, E3: a refused idle or status
+        held = kept if (getattr(a, 'idle', False) or getattr(a, 'status', False)) and kept.is_file() else room.dir / 'drafts' / f'{a.name}.txt'
         if not held.is_file():
             sys.exit(say('chat.err.cmd_post.no_draft'))
         return held.read_text(encoding='utf-8').strip()
@@ -2021,13 +2048,12 @@ def long_to_notes(room, name, text):
 
 
 def keep_draft(room, name, text):
-    """a refused post's text, in ROOM/drafts: post --resend brings back the last one (a crossed post, a refused idle or status)"""
-    import hashlib
+    """E2, E3: a refused idle or status, kept in ROOM/drafts/NAME.status.txt: post --resend --idle (or --status) brings it back.
+    Apart from NAME.txt, the crossed message the hold reminds (A-2: a refused status reposted fine was reminded as never posted)"""
     d = room.dir / 'drafts'
     d.mkdir(exist_ok=True)
-    (d / f"{name}.{hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]}.txt").write_text(text, encoding='utf-8')
-    (d / f'{name}.txt').write_text(text, encoding='utf-8')
-    return d / f'{name}.txt'
+    (d / f'{name}.status.txt').write_text(text, encoding='utf-8')
+    return d / f'{name}.status.txt'
 
 
 def cmd_post(room, a, text=None):
@@ -2121,7 +2147,8 @@ def cmd_post(room, a, text=None):
     first = not any(m['from'] == a.name and not m.get('kind') for m in room.messages())   # its first position comes before reading, by rule
     lead_free = a.name in room.config().get('self_names', []) and not (plan_version(text) or votes_in(text) or closing(text)[0]) \
         and all(m['from'] not in users or m['from'] == a.name for m in room.messages() if m['n'] in missed)   # B7: an order of the lead is not held for an agent's report
-    asking = [m for m in room.messages() if m['n'] in missed and (m['from'] in users or asks(m.get('text', '')))]
+    decides = plan_version(text) is not None or votes_in(text) or closing(text)[0]   # A-1: a PLAN, a VOTE or a CLOSED is written on all that was said
+    asking = [m for m in room.messages() if m['n'] in missed and (decides or m['from'] in users or asks(m.get('text', '')))]
     # E1: crossed by information only (no question, nobody of the user's side): it goes through, and what it did not read is printed after it
     if asking and not kind and not first and not lead_free:   # crossed by a question or an order: shown here and read, so the same post goes through if it still stands
         if a.name in room.config().get('self_names', []):
@@ -2182,6 +2209,8 @@ def cmd_post(room, a, text=None):
             print(say('chat.say.cmd_post.relay_off', cmd=relay_command(room, a.name)))
             mark.write_text(str(time.time()))
     print(say('chat.say.posted_at', n=n, time=time.strftime('%H:%M:%S')) + (say('chat.say.posted_images', images=len(images)) if images else ''))
+    if kind:
+        (room.dir / 'drafts' / f'{a.name}.status.txt').unlink(missing_ok=True)   # its refused idle or status is posted now
     if kind or getattr(a, 'no_ping', False):          # D4: print_alert says it for the other posts
         warn_gone(room, a.name, n, text)
     if not kind:
@@ -3346,7 +3375,7 @@ def task_change(room, a):
             t['notes'] = (t['notes'] + [f"reassigned by {a.name}: {was} -> {to}" + (f" ({a.note})" if a.note else '')])[-10:]
             t.update(owner=to, state='taken', ts=time.time())
             t.pop('later', None)
-            return say('chat.say.fn.reassigned', id=t['id'], name=a.name, was=was, to=to, title=t['title'][:100])
+            return say('chat.say.fn.reassigned', id=t['id'], name=a.name, was=was, to=to, title=t['title'][:100]) + (f' · @{was}' if was not in ('-', to) else '')
         line = b.change(reassign)
         n = room.append(a.name, line)                 # a real message: it tags the new holder, who must be woken
         print(say('chat.say.posted', n=n))
@@ -5543,7 +5572,8 @@ def cmd_alerts(room, a):
         if not stream and fixed is None:               # what the lead needs with the wake, so it runs no status of its own
             print(wake_summary(room), flush=True)
         if not stream and relay_leads:                 # B1: the exit is the wake; the command to start it again is the last line, ready to copy
-            again = f'python "{Path(__file__).resolve().as_posix()}" ' + subprocess.list2cmdline(sys.argv[1:]) if sys.argv[1:2] == ['alerts'] else relay_command(room, relay_leads[0])
+            again = (f'python "{Path(__file__).resolve().as_posix()}" ' + subprocess.list2cmdline([x.replace(chr(92), '/') for x in sys.argv[1:]])
+                     if sys.argv[1:2] == ['alerts'] else relay_command(room, relay_leads[0]))
             print(say('chat.say.cmd_alerts.restart', cmd=again), flush=True)
         hand_over()
         held.clear(), info.clear(), spoke.clear(), rush.clear()
@@ -6994,7 +7024,7 @@ def cmd_serve(room, a):
                     nums = [pct] if pct is not None else [int(x) for x in re.findall(r'(\d{1,3})[^\S\n]?%', m.get('text', '')) if int(x) <= 100]
                     if nums:
                         body['pct'][m['from']] = min(nums)
-                return self.send(200, json.dumps(body, ensure_ascii=False), 'application/json; charset=utf-8')
+                return self.send(200, json.dumps(body, ensure_ascii=True), 'application/json; charset=utf-8')   # F2: \u escapes survive any decoding of the mod's fetch
             if path == '/chat.jsonl':                 # the viewer asks every 1.5 s: an unchanged chat answers 304, a grown one only its new bytes
                 return self.send_chat(room.chat)
             if path.startswith('/images/'):
@@ -7660,7 +7690,10 @@ def _main():
         return cmd_guide(Room(a.room) if a.room else None, a)
     if a.command == 'doctor':                            # no room needed: it checks the installation
         import doctor
-        sys.exit(doctor.main(a.room, source=a.compare))
+        code = doctor.main(a.room, source=a.compare)
+        if a.room and (Path(a.room) / 'config.json').is_file():   # I3: and with a room, what of it is down and how to bring it back
+            print(resume_plan(Room(a.room)))
+        sys.exit(code)
     if a.command == 'spawn' and not a.room and a.pairs[:1] in (['caps'], ['blocks'], ['consult'], ['council'], ['context'], ['refresh'], ['priority']):
         return cmd_spawn(None, a)                        # I11: the host caps, the blocks and a question to the models never touch a room
     if a.command == 'heavy' and not a.room:              # the machine is one for every room: its queue needs no room

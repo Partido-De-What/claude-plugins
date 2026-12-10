@@ -1,5 +1,7 @@
 """1.0, A1 + A3: a cause that keeps firing in a room (the same refusal, the same remedy by hand) becomes a CHECK for the lead
 with the lesson command ready, while the room runs. Run: python -X utf8 smoke_10_a1.py"""
+import atexit
+import shutil
 import json
 import os
 import sys
@@ -8,6 +10,7 @@ from pathlib import Path
 
 SCRIPTS = str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10a1_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

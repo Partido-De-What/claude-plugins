@@ -3,6 +3,8 @@ Each check builds its own folders in a temporary config dir. Nothing waits a fix
 only timers are guards that fail a check that would otherwise hang.
 Run: python -X utf8 smoke_137_q.py [section ...]    (sections: q1 q2 q6 q7 q3 q4 q5 q8 q9 q10; none = all)
 SMOKE_SCRIPTS=DIR runs it against another copy of the scripts (the 1.3.6 one, to see the checks of the defects fail first)."""
+import atexit
+import shutil
 import contextlib
 import io
 import json
@@ -17,6 +19,7 @@ from pathlib import Path
 HERE = Path(os.environ.get('SMOKE_SCRIPTS') or Path(__file__).resolve().parent.parent)
 sys.path.insert(0, str(HERE))
 CFG = tempfile.mkdtemp(prefix='s137q_')
+atexit.register(shutil.rmtree, CFG, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = CFG
 os.environ.pop('CHATROOM_HOST_CAP', None)
 from spawn import errors, limiter  # noqa: E402
@@ -37,6 +40,7 @@ def section(name):
 
 def tmp(name):
     p = Path(tempfile.mkdtemp(prefix=f's137q_{name}_'))
+    atexit.register(shutil.rmtree, p, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
     return p
 
 

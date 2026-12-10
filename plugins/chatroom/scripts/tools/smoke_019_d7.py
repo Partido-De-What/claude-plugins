@@ -1,6 +1,8 @@
 """D7 of the skill workshop: the lead derives skills from the conversation (request, relay line, done), where each skill comes from and the
 update check/apply of skills with an external creator. No network, no real claude or git push: the outside calls of skills_d7 are replaced.
 Run: python tools/smoke_019_d7.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -11,6 +13,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke019d7_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 C = BASE / 'claude'
 os.environ['CLAUDE_CONFIG_DIR'] = str(C)
 os.environ['CHATROOM_SKILLS_DIR'] = str(BASE / 'dl')

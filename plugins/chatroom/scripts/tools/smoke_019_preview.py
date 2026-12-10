@@ -1,5 +1,7 @@
 """0.19.0 CORE T7: live preview (preview.py, `chat.py preview`, GET /preview.json, GET /preview/NAME/...).
 Run: python smoke_019_preview.py   (CHATROOM_SCRIPTS = the scripts folder, default: this file's parent)"""
+import atexit
+import shutil
 import json
 import os
 import socket
@@ -13,6 +15,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke019prev_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 CHAT = str(Path(SCRIPTS) / 'chat.py')
 sys.path.insert(0, SCRIPTS)
 import preview   # noqa: E402

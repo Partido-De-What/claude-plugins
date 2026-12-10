@@ -1,5 +1,7 @@
 """1.0 A4b: the topic profile remembers the skills of each role (names only, the library stays one) and the prompt of the role names them.
 Run: python -X utf8 smoke_10_a4b.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -9,6 +11,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10a4b_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

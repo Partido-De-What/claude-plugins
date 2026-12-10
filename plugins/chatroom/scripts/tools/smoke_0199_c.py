@@ -1,6 +1,8 @@
 """0.19.9 CIRO: C1 `spawn` and `spawn status` post the "Spawn is ready" line once, C2 a catalog older than a day is updated by itself
 (spawn ping, and the Spawn view when it opens). Fake HOME and CLAUDE_CONFIG_DIR, a temp room, no network: the catalog round is a stub.
 Run: python smoke_0199_c.py   (needs the spawn packages: Python 3.14 environment; CHATROOM_SCRIPTS = the scripts folder)"""
+import atexit
+import shutil
 import io
 import json
 import os
@@ -14,6 +16,7 @@ from types import SimpleNamespace
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke0199c_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['HOME'] = os.environ['USERPROFILE'] = str(BASE)
 sys.path.insert(0, SCRIPTS)

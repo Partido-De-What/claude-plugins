@@ -1,5 +1,7 @@
 """1.0 R11: the WAKE line counts the agents at work from their true state: one whose run ended (gone, or stopped) is named, not counted.
 Run: python -X utf8 smoke_10_r11.py"""
+import atexit
+import shutil
 import json
 import os
 import sys
@@ -8,6 +10,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10r11_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

@@ -1,6 +1,7 @@
 """D8 of the skill workshop: executable check and verified state, usage registry, measured tokens, levels, activation test, nearby cases.
 No network and no real claude: the command runner of skills_d8 is replaced (one real run at the end of each point).
 Run: python tools/smoke_019_d8.py"""
+import atexit
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke019d8_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 C = BASE / 'claude'
 os.environ['CLAUDE_CONFIG_DIR'] = str(C)
 os.environ['CHATROOM_SKILLS_DIR'] = str(BASE / 'dl')

@@ -1,4 +1,6 @@
 """1.3: seven ideas from DeepSeek Harness and Qwen Code. Synthetic rooms only. Run: python -X utf8 smoke_13_ideas.py"""
+import atexit
+import shutil
 import json
 import os
 import subprocess
@@ -9,6 +11,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 BASE = Path(tempfile.mkdtemp(prefix='smoke13_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)

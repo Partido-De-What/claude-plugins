@@ -47,11 +47,24 @@ board = lambda room: json.loads((room / 'board.json').read_text(encoding='utf-8'
 room = new_room('drafts')
 c, o = run(room, 'post', '--as', 'A', '--status', stdin='working on the parser')
 ok('E3 a status without a percentage is refused', c != 0)
-ok('E3 and its text is kept in drafts', (room / 'drafts' / 'A.txt').read_text(encoding='utf-8') == 'working on the parser')
+ok('E3 and its text is kept apart from crossed drafts', (room / 'drafts' / 'A.status.txt').read_text(encoding='utf-8') == 'working on the parser' and not (room / 'drafts' / 'A.txt').exists())
 run(room, 'post', '--as', 'B', stdin='@A one question for you: which parser?')
 c, o = run(room, 'post', '--as', 'A', '--idle', stdin='40%: waiting for @B')
 ok('E2 an idle with a message for it unread is refused', c != 0, o)
-ok('E2 and its text is kept in drafts', 'waiting for @B' in (room / 'drafts' / 'A.txt').read_text(encoding='utf-8'))
+ok('E2 and its text is kept in drafts', 'waiting for @B' in (room / 'drafts' / 'A.status.txt').read_text(encoding='utf-8') and '--resend --idle' in o, o)
+run(room, 'read', '--as', 'A')
+c, o = run(room, 'post', '--as', 'A', '--idle', '--resend')
+ok('E2 post --resend --idle posts the kept idle, and its draft goes', c == 0 and 'waiting for @B' in (room / 'chat.jsonl').read_text(encoding='utf-8')
+   and not (room / 'drafts' / 'A.status.txt').exists(), o)
+
+# A-1: a CLOSED crossed by any message is still held
+room = new_room('closedcross')
+run(room, 'post', '--as', 'A', stdin='PLAN v1: one thing')
+run(room, 'read', '--as', 'LEAD')
+run(room, 'post', '--as', 'B', stdin='@LEAD do not close yet, I found a gap in step 2')
+c, o = run(room, 'post', '--as', 'LEAD', stdin='CLOSED v1: done')
+ok('A-1 a CLOSED crossed by a report is held', c != 0, (c, o))
+room = BASE / 'drafts'
 
 # E4: the valve's event says no negative seconds without a deadline
 import chat  # noqa: E402

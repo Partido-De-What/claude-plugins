@@ -1,4 +1,6 @@
 """1.3.6: the bugs of room kiq3. Each check builds its own room in a temporary folder."""
+import atexit
+import shutil
 import argparse
 import contextlib
 import io
@@ -36,6 +38,7 @@ def out(fn, *a, **k):
 
 def new_room(**extra):
     d = Path(tempfile.mkdtemp(prefix='room136_'))
+    atexit.register(shutil.rmtree, d, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
     (d / 'config.json').write_text(json.dumps({'user_name': 'USER', 'self_names': ['LEAD'], 'participants': ['A', 'B', 'C'], 'lang': 'en', **extra}))
     chat.use('en')
     return chat.Room(d)

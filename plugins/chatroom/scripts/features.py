@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # (id, what it covers: chat.py commands, "spawn WORD" for a word after spawn; where to read: a file of the plugin, or "help TOPIC")
 FEATURES = (
     ('talk', ('post', 'read', 'wait', 'ack', 'expand', 'command'), 'templates/agent_prompt.md'),
-    ('board', ('task', 'board', 'notebook', 'status'), 'templates/agent_prompt.md'),
+    ('board', ('task', 'board', 'notebook', 'status', 'decide'), 'templates/agent_prompt.md'),
     ('check', ('check', 'claims'), 'guides/lead-normal.md'),
     ('lock', ('lock', 'append'), 'help lock'),
     ('room', ('init', 'config', 'roster', 'add', 'remove', 'rooms'), 'guides/lead-normal.md'),
@@ -25,7 +25,7 @@ FEATURES = (
     ('spawn', ('spawn',), 'skills/spawn/SKILL.md'),
     ('consult', ('spawn consult',), 'skills/spawn/SKILL.md'),
     ('council', ('spawn council',), 'skills/spawn/SKILL.md'),
-    ('catalog', ('spawn refresh', 'spawn ping', 'spawn blocks', 'spawn caps', 'spawn status', 'spawn context'), 'skills/spawn/SKILL.md'),
+    ('catalog', ('spawn refresh', 'spawn ping', 'spawn blocks', 'spawn caps', 'spawn status', 'spawn context', 'spawn priority'), 'skills/spawn/SKILL.md'),
     ('install', ('doctor', 'manifest', 'recover', 'merge'), 'skills/update/SKILL.md'),
     ('relays', ('serve', 'mcp', 'alerts', 'delivered', 'look', 'go'), 'README.md'),
 )

@@ -1,5 +1,7 @@
 """1.0 P4+P6+P7: a long message goes whole to notes/ and the chat carries its start, tags and hash; a status has two percentages
 (pct, runs_pct); the line of `task amend` says the version and what the files were. Run: python -X utf8 smoke_10_p4.py"""
+import atexit
+import shutil
 import hashlib
 import json
 import os
@@ -10,6 +12,7 @@ from pathlib import Path
 
 SCRIPTS = os.environ.get('CHATROOM_SCRIPTS') or str(Path(__file__).resolve().parent.parent)
 BASE = Path(tempfile.mkdtemp(prefix='smoke10p4_'))
+atexit.register(shutil.rmtree, BASE, True)   # 1.4.3 I1: the folder goes at the end, also when the test fails
 os.environ['CLAUDE_CONFIG_DIR'] = str(BASE / 'claude')
 os.environ['CHATROOM_RELAUNCHED'] = '1'
 (BASE / 'claude' / 'chatroom').mkdir(parents=True)
