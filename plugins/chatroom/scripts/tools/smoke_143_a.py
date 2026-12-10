@@ -137,5 +137,86 @@ chat.Locks(chat.Room(room)).tick()
 ok('A4 the hand-over line is in Italian in an Italian room', any('il lock gpu è tuo' in t for t in said(room)), said(room)[-2:])
 ok('A4 the old holder\'s line too', any('il tuo lock gpu è finito' in t for t in said(room)), said(room)[-2:])
 
+# fact-check A, P1: the old holder really receives its line (from the lead, not from itself)
+import hold  # noqa: E402
+room = new_room('deliver')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'A')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'B')
+expire(room, 'gpu')
+r = chat.Room(room)
+chat.Locks(r).tick()
+ok('P1 the expired line reaches A (hold.news)', any('@A your lock gpu ended' in m.get('text', '') for m in hold.news(r, 'A')), [m.get('text') for m in hold.news(r, 'A')])
+c, o = run(room, 'read', '--as', 'A')
+ok('P1 and A reads it', 'your lock gpu ended' in o, o[-400:])
+
+# P2: the warn line is no work: an idle holder warned, then at its end the lock goes on
+room = new_room('warnthen')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'A')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'B')
+d = json.loads((room / 'locks.json').read_text(encoding='utf-8'))
+d['gpu']['until'] = time.time() + 60
+(room / 'locks.json').write_text(json.dumps(d), encoding='utf-8')
+L = chat.Locks(chat.Room(room))
+L.tick()
+expire(room, 'gpu')
+L.tick()
+ok('P2 warned, then not renewed by its own warn line: B gets it', held(room)['gpu']['owner'] == 'B', held(room))
+
+# P4: the confirm keeps the --ttl asked in the queue
+room = new_room('ttl')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'A')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'B', '--ttl', '90')
+run(room, 'lock', 'release', 'gpu', '--as', 'A')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'B')
+ok('P4 confirmed with the 90 minutes it asked', held(room)['gpu']['ttl'] == 90 and held(room)['gpu']['until'] - time.time() > 80 * 60, held(room))
+
+# P6: an active holder in its last two minutes: no write at every tick
+room = new_room('quiet')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'A')
+run(room, 'post', '--as', 'A', stdin='working, 20%')
+d = json.loads((room / 'locks.json').read_text(encoding='utf-8'))
+d['gpu']['until'] = time.time() + 60
+(room / 'locks.json').write_text(json.dumps(d), encoding='utf-8')
+m0 = (room / 'locks.json').stat().st_mtime_ns
+L = chat.Locks(chat.Room(room))
+for _ in range(3):
+    L.tick()
+ok('P6 three ticks in the window of a working holder: locks.json untouched', (room / 'locks.json').stat().st_mtime_ns == m0)
+
+# P3, P9: a living --pid keeps its lock past the TTL; renew keeps the pid; a stuck pid with a queue is a CHECK
+room = new_room('pid')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'A', '--pid', str(os.getpid()))
+run(room, 'lock', 'acquire', 'gpu', '--as', 'B')
+L = chat.Locks(chat.Room(room))
+for _ in range(3):
+    expire(room, 'gpu')
+    L.tick()
+ok('P3 a living --pid: renewed past three TTLs, never taken', held(room)['gpu']['owner'] == 'A' and held(room)['gpu']['renewed'] == 3, held(room))
+keys = [k for k, _ in chat.failures(chat.Room(room)) if k.startswith('lockheld:')]
+ok('P5 and the lead is told the process may be stuck', keys == ['lockheld:gpu:A:3'], keys)
+run(room, 'lock', 'renew', 'gpu', '--as', 'A')
+ok('P9 lock renew keeps the --pid', held(room)['gpu']['pid'] == os.getpid(), held(room))
+c, o = run(room, 'lock', 'renew', 'gpu', '--as', 'B')
+ok('P9 renew of a lock not yours does nothing', c == 0 and held(room)['gpu']['owner'] == 'A' and 'not yours' in o, (c, o))
+
+# P5: a lock gone on unconfirmed is a fact in the lead's digest
+room = new_room('lpass')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'A')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'B')
+run(room, 'lock', 'release', 'gpu', '--as', 'A')
+expire(room, 'gpu')
+chat.Locks(chat.Room(room)).tick()
+keys = [k for k, _ in chat.failures(chat.Room(room)) if k.startswith('lockpass:')]
+ok('P5 unconfirmed: a lockpass fact for the digest', len(keys) == 1 and keys[0].startswith('lockpass:gpu'), keys)
+ok('P5 lockpass is information, not a wake', 'lockpass:' in chat.INFO_CHECKS)
+
+# P10: Italian lines read well
+room = new_room('italiano', lang='it')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'A')
+run(room, 'lock', 'acquire', 'gpu', '--as', 'B')
+expire(room, 'gpu')
+chat.Locks(chat.Room(room)).tick()
+ok('P10 no "e è" in the Italian lines', not any(' e è ' in t for t in said(room)) and any('è passato a B' in t for t in said(room)), said(room)[-2:])
+
 print(f'\n{fails} FAIL' if fails else '\nall ok')
 sys.exit(1 if fails else 0)

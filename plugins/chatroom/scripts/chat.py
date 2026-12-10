@@ -2418,7 +2418,7 @@ class Locks:
     WARN_S = 120                                      # A1: a hold that will not renew is said to its holder 2 minutes before it ends
 
     def __init__(self, room):
-        self.room, self.path = room, room.dir / 'locks.json'
+        self.room, self.path, self._act = room, room.dir / 'locks.json', {}
 
     def load(self):
         return read_json(self.path, {})
@@ -2429,39 +2429,55 @@ class Locks:
 
     def _active(self, name):
         """A1: the holder is at work (a message or a moving transcript in the last ACTIVE_S): a TTL alone took the GPU and the
-        browser from agents still using them, and two agents ended up on one resource"""
+        browser from agents still using them, and two agents ended up on one resource. A line that tags its own author is a
+        line of the room's (a lock line), not work. Worked out once per update, before the room's lock (P7: the transcript
+        glob held every append for 1.5 s)"""
+        if name in self._act:
+            return self._act[name]
         now = time.time()
-        if any(m['from'] == name and now - float(m.get('ts') or 0) < self.ACTIVE_S for m in self.room.messages()[-200:]):
-            return True
-        f = agent_file(self.room.roster().get(name))
-        try:
-            return bool(f) and now - f.stat().st_mtime < self.ACTIVE_S
-        except OSError:
-            return False
+        got = any(m['from'] == name and now - float(m.get('ts') or 0) < self.ACTIVE_S and not tags(m.get('text', ''), name)
+                  for m in self.room.messages()[-200:])
+        if not got:
+            f = agent_file(self.room.roster().get(name))
+            try:
+                got = bool(f) and now - f.stat().st_mtime < self.ACTIVE_S
+            except OSError:
+                got = False
+        self._act[name] = got
+        return got
 
     def _renewable(self, l):
-        return not l.get('pid') and not l.get('confirm') and (l.get('renewed', 0) < self.RENEW_MAX or not l.get('queue')) \
-            and self._active(l['owner'])                 # the cap is against starving a queue: with nobody waiting a working holder keeps it
+        """a holder at work keeps its lock: its process (--pid) lives, or it writes or its transcript moves. The cap of RENEW_MAX
+        renewals is against starving a queue: with nobody waiting a working holder keeps it, and a living --pid always (P3: a
+        render of hours under --pid lost the GPU at its TTL)"""
+        if l.get('confirm') or not l.get('owner'):
+            return False
+        if l.get('pid'):
+            return pid_alive(l['pid'])
+        return (l.get('renewed', 0) < self.RENEW_MAX or not l.get('queue')) and self._active(l['owner'])
 
-    def _pass_on(self, locks, handed, notes=None):
-        """a hold that ended goes to the first in queue, which confirms it within CONFIRM_S; a holder at work is renewed instead
-        (at most RENEW_MAX times); a lock nobody holds or waits for is forgotten. handed: (key, new owner or None, old owner, why)"""
+    def _warn_due(self, l, now):
+        return bool(l.get('owner')) and not l.get('pid') and not l.get('confirm') and 0 < l.get('until', 0) - now <= self.WARN_S \
+            and l.get('warned') != l.get('until') and not self._renewable(l)
+
+    def _pass_on(self, locks, handed, notes):
+        """a hold that ended goes to the first in queue, which confirms it within CONFIRM_S; a holder at work is renewed instead;
+        a lock nobody holds or waits for is forgotten. handed: (key, new owner or None, old owner, why, minutes held)"""
         now = time.time()
         for key, l in list(locks.items()):
-            if l.get('owner') and not l.get('pid') and now >= l.get('until', 0) and self._renewable(l):
+            if l.get('owner') and now >= l.get('until', 0) and self._renewable(l):
                 l['until'], l['renewed'] = now + l.get('ttl', self.TTL) * 60, l.get('renewed', 0) + 1
                 l.pop('warned', None)
-                if notes is not None:
-                    notes.append(('renewed', key, l['owner'], l['renewed']))
+                notes.append(('renewed', key, l['owner'], l['renewed']))
                 continue
             if self.over(l):
-                why = 'unconfirmed' if l.get('confirm') else 'pid' if l.get('pid') and now < l.get('until', 0) else \
-                    'cap' if l.get('renewed', 0) >= self.RENEW_MAX else 'expired'
+                capped = not l.get('confirm') and not l.get('pid') and l.get('queue') and l.get('renewed', 0) >= self.RENEW_MAX \
+                    and self._active(l['owner'])          # P8: "three times its time" only when it worked and others waited
+                why = 'unconfirmed' if l.get('confirm') else 'pid' if l.get('pid') else 'cap' if capped else 'expired'
                 l['owner'], l['was'], l['why'] = None, l['owner'], why
                 l['held_min'] = max(1, int((now - float(l.get('since') or now)) // 60))
             if l.get('owner'):
-                if not l.get('pid') and not l.get('confirm') and 0 < l.get('until', 0) - now <= self.WARN_S \
-                        and l.get('warned') != l['until'] and not self._renewable(l) and notes is not None:
+                if self._warn_due(l, now):
                     l['warned'] = l['until']
                     notes.append(('warn', key, l['owner'], 0))
                 continue
@@ -2477,7 +2493,11 @@ class Locks:
             l.pop('warned', None)
 
     def _update(self, fn=None):
-        handed, notes = [], []
+        handed, notes, now = [], [], time.time()
+        self._act = {}
+        for l in self.load().values():               # P7: who is at work, read before the room's lock
+            if l.get('owner') and not l.get('pid') and not l.get('confirm') and l.get('until', 0) - now <= self.WARN_S:
+                self._active(l['owner'])
 
         def run():
             locks = self.load()
@@ -2487,44 +2507,48 @@ class Locks:
             write_atomic(self.path, json.dumps(locks, ensure_ascii=False))
             return got
         got = self.room.locked(run)
-        if handed or notes:
-            use(self.room.config().get('lang'))      # A4: tick() runs from the hold hook too, before any language was set: the line came in English
+        if not (handed or notes):
+            return got
+        use(self.room.config().get('lang'))          # A4: tick() runs from the hold hook too, before any language was set: the line came in English
+        by = (self.room.config().get('self_names') or ['LEAD'])[0]   # P1: the room's lines go out under the lead's name: a line "from" its own addressee never reached it
         for key, name, was, why, held in handed:      # after the lock: append takes it too
             where = say('chat.word.lock_to', to=name) if name else say('chat.word.lock_free')
             if was and why in ('expired', 'cap'):     # A1: the old holder is told, not left to find out at its release
-                self.room.append(was, say('chat.say.lock.expired', name=was, lock=key, minutes=held, where=where,
-                                          why=say('chat.word.lock_cap') if why == 'cap' else say('chat.word.lock_idle')), 'board')
+                self.room.append(by, say('chat.say.lock.expired', name=was, lock=key, minutes=held, where=where,
+                                         why=say('chat.word.lock_cap') if why == 'cap' else say('chat.word.lock_idle')), 'board')
             elif was and why == 'unconfirmed':
-                self.room.append(was, say('chat.say.lock.unconfirmed', name=was, lock=key, minutes=self.CONFIRM_S // 60, where=where), 'board')
+                self.room.append(by, say('chat.say.lock.unconfirmed', name=was, lock=key, minutes=self.CONFIRM_S // 60, where=where), 'board')
+            if was and why in ('cap', 'unconfirmed'):  # P5: the lead hears it from the CHECKs (its own lines never reach it)
+                note_event(self.room, 'lock', why, was, detail=f'{key} -> {name or "free"}')
             if name:
-                self.room.append(was or name, say('chat.say.lock.yours', name=name, lock=key, was=was or '-', minutes=self.CONFIRM_S // 60), 'board')
+                self.room.append(by, say('chat.say.lock.yours', name=name, lock=key, was=was or '-', minutes=self.CONFIRM_S // 60), 'board')
         for what, key, name, n in notes:
             if what == 'warn':
-                self.room.append(name, say('chat.say.lock.warn', name=name, lock=key, minutes=self.WARN_S // 60), 'board')
+                self.room.append(by, say('chat.say.lock.warn', name=name, lock=key, minutes=self.WARN_S // 60), 'board')
             else:
-                note_event(self.room, 'lock', 'renewed', name, detail=f'{key} renewal {n} of {self.RENEW_MAX}')
+                note_event(self.room, 'lock', 'renewed', name, detail=f'{key} renewal {n}')
         return got
 
     def tick(self):
-        now = time.time()
-        if any(self.over(l) or (l.get('owner') and not l.get('pid') and not l.get('confirm') and 0 < l.get('until', 0) - now <= self.WARN_S
-                                and l.get('warned') != l.get('until')) for l in self.load().values()):
+        now, self._act = time.time(), {}
+        if any(self.over(l) or self._warn_due(l, now) for l in self.load().values()):   # P6: a holder at work in its last 2 minutes writes nothing
             self._update()
 
     def acquire(self, key, name, ttl=None, pid=None):
         """(True, hold) when it is name's now (a lock handed to it is confirmed, one it holds is renewed), (False, hold) when
         name is in its queue"""
-        ttl = ttl or self.TTLS.get(key, self.TTL)
-
         def fn(locks):
             l = locks.setdefault(key, {'owner': None, 'queue': []})
             if l['owner'] in (None, name):
-                l.update(owner=name, since=l.get('since') if l['owner'] else time.time(), until=time.time() + ttl * 60, ttl=ttl, pid=pid, renewed=0)
+                mine = l['owner'] == name
+                t = ttl or (l.get('ttl') if mine else None) or self.TTLS.get(key, self.TTL)    # P4: a confirm keeps the --ttl asked in the queue
+                l.update(owner=name, since=l.get('since') if mine else time.time(), until=time.time() + t * 60, ttl=t,
+                         pid=pid if pid is not None else (l.get('pid') if mine else None), renewed=0)   # P9: a renew keeps its --pid
                 l.pop('confirm', None)
                 l.pop('warned', None)
                 return True, dict(l)
             if not any(q['name'] == name for q in l['queue']):
-                l['queue'].append({'name': name, 'ttl': ttl})
+                l['queue'].append({'name': name, 'ttl': ttl or self.TTLS.get(key, self.TTL)})
             return False, dict(l)
         return self._update(fn)
 
@@ -2550,7 +2574,8 @@ class Locks:
 
     def lines(self):
         return [say('chat.say.lock.line', lock=k, owner=l['owner'], minutes=max(0, int((l['until'] - time.time()) // 60)),
-                    queue=', '.join(q['name'] for q in l['queue']) or '-') for k, l in self.load().items()]
+                    queue=', '.join(q['name'] for q in l['queue']) or '-') + (say('chat.word.lock_confirm') if l.get('confirm') else '')
+                for k, l in self.load().items()]
 
 
 def live_decisions(b):
@@ -3344,7 +3369,8 @@ def cmd_board(room, a):
 
 
 def cmd_lock(room, a):
-    """chat.py lock acquire|release NAME --as AGENT [--ttl MIN] [--pid N], chat.py lock status: exit 3 means in queue"""
+    """chat.py lock acquire|renew|release NAME --as AGENT [--ttl MIN] [--pid N], lock check NAME (0 free or yours, 3 held by another),
+    chat.py lock status: exit 3 means in queue"""
     act, key, locks = (a.pairs or ['status'])[0], a.pairs[1] if len(a.pairs) > 1 else '', Locks(room)
     if act == 'status':
         locks.tick()
@@ -3356,7 +3382,9 @@ def cmd_lock(room, a):
             print(say('chat.say.lock.busy', lock=key, owner=l['owner']))
             sys.exit(3)
         return print(say('chat.say.lock.free', lock=key))
-    if act == 'renew':                                # the holder keeps it for another TTL: the same as acquiring it again
+    if act == 'renew':                                # the holder keeps it for another TTL: the same as acquiring it again (P9: only its holder)
+        if key and a.name and locks.holder(key) != a.name:
+            return print(say('chat.say.lock.not_held', lock=key, owner=locks.holder(key) or '-'))
         act = 'acquire'
     if act not in ('acquire', 'release') or not key or not a.name:
         sys.exit(say('chat.err.cmd_lock.usage'))
@@ -3624,7 +3652,7 @@ def cmd_expand(room, a):
     print(compress.expand(room, k))
 
 
-INFO_CHECKS = ('gaps:', 'coverage:', 'cost:compactions:', 'cost:protocol:', 'changed:', 'idlefree:', 'procs:', 'dead:')   # a fact, not a fault: in the relay's digest and in recap, no wake
+INFO_CHECKS = ('gaps:', 'coverage:', 'cost:compactions:', 'cost:protocol:', 'changed:', 'idlefree:', 'procs:', 'dead:', 'lockpass:')   # a fact, not a fault: in the relay's digest and in recap, no wake
 # a proof that shows the check against the existing code: a file:line and what was looked at (7, rule T7 of the agent prompt)
 GROUND_LINE = r'\b[\w./-]+\.\w+:\d+'           # a first proof is not held when it names a file:line ...
 GROUND_LOOK = r'\b(?:callers?|chiamant\w*|signatures?|firm[ae]|grep|rg|usages?|usi|existing code|codice (?:che )?esist\w*)\b'   # ... and says what was looked at
@@ -3994,6 +4022,21 @@ def failures(room, now=None):
                 still = 0
             if still and now - still > MONITOR_MAX + 60:
                 out.append((f'silent:{k}:{still}', say('chat.check.silent', k=k, ids=', '.join(mine), minutes=int((now - still) // 60))))
+    for key, l in Locks(room).load().items():         # P5: a lock under --pid held past three TTLs while others wait: is its process stuck?
+        if l.get('owner') and l.get('pid') and l.get('queue') and l.get('renewed', 0) >= Locks.RENEW_MAX:
+            out.append((f"lockheld:{key}:{l['owner']}:{l['renewed']}", say('chat.check.lock_held', lock=key, k=l['owner'], q=', '.join(q['name'] for q in l['queue']),
+                                                                          minutes=int((now - float(l.get('since') or now)) // 60))))
+    try:
+        rows = (room.dir / 'events.jsonl').read_text(encoding='utf-8').splitlines()[-300:]
+    except OSError:
+        rows = []
+    for row in rows:                                  # P5: a lock that went on at its cap or unconfirmed: a fact for the lead's digest
+        try:
+            e = json.loads(row)
+        except ValueError:
+            continue
+        if e.get('kind') == 'lock' and e.get('key') in ('cap', 'unconfirmed') and now - float(e.get('ts') or 0) < 7200:
+            out.append((f"lockpass:{e.get('detail', '')}:{e.get('ts')}", say(f"chat.check.lock_pass_{e['key']}", k=e.get('name', '-'), detail=e.get('detail', ''))))
     stale = stale_install()
     if stale:                                         # the room's agents run older code than the source: the lead must know
         out.append((f"stale:{','.join(stale)}", say('chat.say.cmd_prompt.stale_install', path=chat_for_agents(), files=', '.join(stale[:6]))))
