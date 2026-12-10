@@ -164,14 +164,23 @@ def planned_hours(hw):
     return None
 
 
+LEVEL_RESOURCE = {0: 'gtx1080', 1: 'gtx1080', 2: 'blackwell', 3: 'blackwell', 4: 'blackwell'}   # the table's own legend: levels 0-1 on the 1080, 2-4 on the Blackwell
+REF = re.compile(r'^\s*(?:come|dentro|dopo|as|within|after)\s+(\d+\.\d+[a-z]?)\b', re.I)
+
+
 def parse_table(text):
-    """{id: experiment} from the tables of a Markdown file whose header has an id column ('#'), and the notes of what was
-    not read: tables with no id column, cells left empty or '—', header words not known"""
+    """{id: experiment} from the tables of a Markdown file whose header has an id column ('#') and an idea column, and the
+    notes of what was not read: tables without those columns, cells left empty or '—'. Columns not known are kept as they are
+    (extra), nothing of a row is dropped; a hardware cell that names no machine takes the one of the row it points to ("come 0.1",
+    "dentro 2.1") or of its level (the table's legend)"""
     exps, notes, level, header = {}, [], None, None
     for raw in text.splitlines():
         m = re.match(r'\s*#{1,6}\s.*?\b(?:livello|level)\s+(\d+)', raw, re.I)
         if m:
             level, header = int(m[1]), None
+            continue
+        if re.match(r'\s*#{1,6}\s', raw):             # another section (alternatives, parked ideas): no level of its own
+            level, header = None, None
             continue
         cells = _cells(raw)
         if cells is None:
@@ -183,33 +192,40 @@ def parse_table(text):
             header = []
             for h in cells:
                 key = next((k for k, words in COLUMNS if any((_plain(h) == w) if k == 'id' else _plain(h).startswith(w) for w in words)), None)   # 'Idea' is no id
-                header.append(key)
-                if key is None:
-                    notes.append(_t('import.unknown_column', col=h))
-            if 'id' not in header:
+                header.append(key or f'extra:{h}')       # a column not known is kept under its own name
+            if 'id' not in header or 'title' not in header:
                 notes.append(_t('import.no_id', cols=' | '.join(cells)[:120]))
                 header = ['-'] * len(cells)
             continue
         if '-' in header:
             continue
-        row = {k: v for k, v in zip(header, cells) if k}
+        row = {k: v for k, v in zip(header, cells) if k and not k.startswith('extra:')}
+        extra = {k[6:]: v for k, v in zip(header, cells) if k.startswith('extra:') and v}
         eid = row.get('id', '').strip()
         if not eid:
             continue
         title = row.get('title', '')
         e = {'id': eid, 'title': re.sub(r'\*\*(.+?)\*\*', r'\1', title).replace('★', '').strip(), 'starred': '★' in title,
              'level': level if level is not None else (int(eid.split('.')[0]) if re.match(r'\d+\.', eid) else None),
-             **{k: row.get(k, '') for k in ('area', 'training', 'hardware', 'decides', 'proposed_by', 'source', 'ref')}}
+             **{k: row.get(k, '') for k in ('area', 'training', 'hardware', 'decides', 'proposed_by', 'source', 'ref')}, **({'extra': extra} if extra else {})}
         e['resource'] = guess_resource(e['hardware'])
         e['planned_h'] = planned_hours(e['hardware'])
+        ref = REF.match(e['hardware'])
+        if ref:
+            e['refers'] = ref[1]                         # "come 0.1", "dentro 2.1", "dopo 3.1": said, never turned into a dependency by itself
         empty = [k for k in ('title', 'area', 'hardware', 'decides') if not e.get(k) or e[k] in ('—', '-')]
         if empty:
             notes.append(_t('import.empty_cells', id=eid, cols=', '.join(empty)))
-        if not e['resource']:
-            notes.append(_t('import.no_resource', id=eid, hw=e['hardware'][:60]))
         if eid in exps:
             notes.append(_t('import.duplicate', id=eid))
         exps[eid] = e
+    for eid, e in exps.items():                         # no machine named: the row it points to, else its level
+        if not e['resource'] and e.get('refers') in exps and exps[e['refers']].get('resource'):
+            e['resource'], e['resource_from'] = exps[e['refers']]['resource'], e['refers']
+        if not e['resource'] and e.get('level') in LEVEL_RESOURCE:
+            e['resource'], e['resource_from'] = LEVEL_RESOURCE[e['level']], 'level'
+        if not e['resource']:
+            notes.append(_t('import.no_resource', id=eid, hw=e['hardware'][:60]))
     return exps, notes
 
 
