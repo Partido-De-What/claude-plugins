@@ -2312,7 +2312,7 @@
  "features.room": "open a room, set it, add or remove agents, list the live rooms",
  "features.lead": "the lead's tools: who is free, replace or rotate an agent, reopen, pause, deadline, groups, recap, the transcript, cost, heavy jobs, what still runs",
  "features.prompts": "the agents' prompts, the lead's guides, and a page for each rare case (help TOPIC)",
- "features.research": "the research room: an autoresearch loop (init, evaluate, status)",
+ "features.research": "the research room: an autoresearch loop (init, evaluate, status), and a campaign of many experiments (research campaign import, prereg, run, decide)",
  "features.lessons": "the lessons the harness learns, and the register of what the room read, one row per URL",
  "features.preview": "show what you build in the viewer; a free vision model reads a picture or a long log",
  "features.spawn": "roles on free external models (OpenRouter, NVIDIA NIM, Groq, Gemini and more); keys and models in the viewer's Spawn view",

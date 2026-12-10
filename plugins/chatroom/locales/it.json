@@ -2312,7 +2312,7 @@
  "features.room": "aprire una stanza, impostarla, aggiungere o togliere agenti, vedere le stanze vive",
  "features.lead": "gli strumenti del lead: chi è libero, sostituire o ruotare un agente, riaprire, pausa, scadenza, gruppi, riepilogo, la trascrizione, costo, lavori pesanti, cosa gira ancora",
  "features.prompts": "i prompt degli agenti, le guide del lead, e una pagina per ogni caso raro (help TOPIC)",
- "features.research": "la stanza di ricerca: un ciclo di autoricerca (init, evaluate, status)",
+ "features.research": "la stanza di ricerca: un ciclo di autoricerca (init, evaluate, status), e una campagna di tanti esperimenti (research campaign import, prereg, run, decide)",
  "features.lessons": "le lezioni che l'harness impara, e il registro di ciò che la stanza ha letto, una riga per URL",
  "features.preview": "mostrare nel viewer quello che costruisci; un modello gratis con la vista legge un'immagine o un log lungo",
  "features.spawn": "ruoli su modelli esterni gratis (OpenRouter, NVIDIA NIM, Groq, Gemini e altri); chiavi e modelli nella vista Spawn del viewer",

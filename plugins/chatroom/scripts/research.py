@@ -2532,12 +2532,12 @@ def wait_runs(room, runs=None, minutes=None, poll=5):
     first, listed, quiet = len(_state(room)[1]['attempts']), bool(_queue(room)), 0
     if not runs and not listed:
         return say('kernel.wait.nothing')
-    minutes = minutes or _pol(_load(room, 'contract.json'), 'wait_minutes') or 0
+    minutes = minutes or _pol(_load(room, 'contract.json'), 'wait_minutes') or (0 if listed else 60)   # M6: runs of nobody's queue: an hour, as before
     end = time.time() + 60 * minutes if minutes else float('inf')   # R11: no limit by default: a run of hours is waited for
     while True:
         c, st = _state(room)
         new = st['attempts'][first:]
-        quiet = quiet + 1 if (not _queue(room) or st.get('drain')) and not _run_alive(room) and not st.get('pending') else 0   # M6
+        quiet = quiet + 1 if listed and (not _queue(room) or st.get('drain')) and not _run_alive(room) and not st.get('pending') else 0
         why = 'runs' if runs and len(new) >= runs else 'list' if quiet >= 2 else 'timeout' if time.time() >= end else ''
         if why:
             lines = '\n'.join(say('kernel.wait.line', n=a['n'], kind=a['kind'], status=a['status'], by=a.get('worker', ''),

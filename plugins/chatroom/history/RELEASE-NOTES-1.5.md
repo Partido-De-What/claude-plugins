@@ -22,11 +22,13 @@ A research room can now hold a campaign: `chat.py research campaign ...`, in `sc
   or of its level. My real table gives 177 experiments, each with a resource.
 - **Pre-registered.** `campaign prereg ID metric=... direction=min|max threshold=... command=... resource=...` seals what
   will judge the experiment. After a run, changing how it is judged needs a reason, kept with the before and the after.
+  `campaign prereg-file SPEC.json` does many at once, and `campaign run ready` (or `level=0`, or `0.1,0.2`) queues them.
 - **Runs that are never cut.** `campaign run ID` queues a run. It starts when its resource has a free slot, detached, and
   it outlives the caller, the app and a restart. A run is never dropped from the queue and never killed for its time: a log
   that stops moving is said to the lead, and only the lead stops it.
 - **Two machines.** A resource is local (`gtx1080`, `cpu`) or SSH (`kind=ssh host=... workdir=...`): the run starts on the
-  host with nohup, its result comes home, its checkpoints stay there, since my line is slow.
+  host with setsid and nohup, its result comes home, its checkpoints stay there, since my line is slow. A local run holds
+  the machine lock of its GPU for its whole life, so the kernel's measures and the heavy jobs of the agents wait for it.
 - **Tracked in git.** An experiment that runs code of its own gets a branch `research/<tag>/exp-<id>` in a worktree,
   with a commit and a tag at each run. Every run keeps its commit, seed, command, data hashes and GPU in `env.json`.
 - **Decided by numbers.** `campaign decide ID` compares the result with the threshold. With per-item values the 95%
