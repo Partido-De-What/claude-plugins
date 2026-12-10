@@ -4,6 +4,7 @@ name and, in the hook's input, its agent id: that is the roster line (name = id)
 the SubagentStop hold finds it. Only a name the room lists as a participant, and only when the name and the id are both
 still free; a call of the lead (no agent id) or of another room is left alone. Any fault passes silently."""
 import json
+import time
 import os
 import re
 import sys
@@ -33,7 +34,7 @@ def call_of(ev):
 
 
 def main():
-    ev = json.load(sys.stdin)
+    ev = json.loads(sys.stdin.buffer.read().decode('utf-8', errors='replace'))   # F1: UTF-8, not the console's cp1252
     aid = str(ev.get('agent_id') or '')
     room, name = call_of(ev)
     if not (room and AGENT_ID.match(aid)):
@@ -48,9 +49,33 @@ def main():
     if name not in json.loads((d / 'config.json').read_text(encoding='utf-8')).get('participants', []):
         return
     import chat
-    chat.Room(d).update_roster(lambda ro: ro.setdefault(name, aid))
+    room = chat.Room(d)
+    old = room.roster().get(name)
+    if old and old != aid and not replaceable(room, name, old):
+        return                                                  # a live agent keeps its name: the new one is someone else's
+    room.update_roster(lambda ro: ro.__setitem__(name, aid))
+    if old and old != aid:                                      # G1: kept apart, out of the pings (the relaunched agent took the name)
+        path = d / 'roster.retired.json'
+        chat.write_atomic(path, json.dumps(chat.read_json(path, []) + [{'name': name, 'agent': old, 'replaced_by': aid}], indent=2))
     if kind:
         note_type(d, aid, kind)
+
+
+STALE_S = 600                                                   # an old id whose transcript has not moved for this long is a stopped agent
+
+
+def replaceable(room, name, old):
+    """G1: the id the roster has for this name belongs to an agent that left (gone.json, letgo) or stopped (its transcript still for
+    STALE_S, or not on this machine): a relaunch under the same name pinged the dead one (OPUS, ANALISTA, stanza 36)"""
+    import chat
+    got = chat.read_json(room.dir / 'gone.json', {}).get(name)
+    if isinstance(got, dict) and got.get('aid') in (None, old):
+        return True
+    path = chat.agent_file(old)
+    try:
+        return not path or time.time() - path.stat().st_mtime > STALE_S
+    except OSError:
+        return True
 
 
 def note_type(d, aid, kind):

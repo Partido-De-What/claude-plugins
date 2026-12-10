@@ -535,6 +535,10 @@ def write_notes(user, new_root):
 def main(argv=None):
     from i18n import say, use
     use(None)
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')   # F2: a SessionStart line with an accent reached Claude as U+FFFD
+    except (AttributeError, ValueError):
+        pass
     p = argparse.ArgumentParser(prog='chat.py recover|manifest', description=__doc__.split('\n')[0])
     p.add_argument('what', nargs='?', default='recover', choices=['manifest', 'recover'])
     p.add_argument('--auto', action='store_true', help='recover: what the session hook runs: quick (git only for the newest copy with no manifest), silent unless there is news')

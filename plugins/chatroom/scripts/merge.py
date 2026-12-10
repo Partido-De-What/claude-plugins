@@ -317,6 +317,10 @@ def main(argv=None):
     import argparse
     from i18n import say, use
     use(None)
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')   # F2: a SessionStart line with an accent reached Claude as U+FFFD
+    except (AttributeError, ValueError):
+        pass
     p = argparse.ArgumentParser(prog='chat.py merge', description=__doc__.split('\n')[0])
     p.add_argument('--auto', action='store_true', help='what the session hook runs: only what is new, once; never fails the session')
     p.add_argument('--dry-run', action='store_true', help='say what would be merged, write nothing')

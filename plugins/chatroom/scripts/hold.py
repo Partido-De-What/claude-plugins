@@ -468,7 +468,7 @@ def stopped(ev):
 
 def main():
     try:
-        ev = json.load(sys.stdin)
+        ev = json.loads(sys.stdin.buffer.read().decode('utf-8', errors='replace'))   # F1: UTF-8, not the console's cp1252 ("profonditÃ " in a report)
         if ev.get('tool_name') == 'TaskStop':
             stopped(ev)
             return 0

@@ -2039,6 +2039,8 @@ def cmd_post(room, a, text=None):
             and find_command(word, room.config().get('lang', 'en'), modes=True)):
         a.pairs = [word]                              # E2: a quick command posted as text went in as plain words, the mode stayed "choose" and nothing said so
         return cmd_command(room, a)
+    if re.fullmatch(r'/[\w-]+', word) and not (a.status or a.idle or a.finding or a.reply) and a.name in room.user_names():
+        sys.exit(say('chat.err.cmd_post.unknown_command', word=word, commands=' '.join('/' + c['name'] for c in room_commands(room.config()))))   # E10: a mistyped command went in as plain words, silently
     end_read_run(room, a.name)                        # idea 3: a message ends a run of reads
     if a.idle and a.status:                           # an idle is a status with a wait: nothing to refuse, its text stays
         a.status = False

@@ -99,7 +99,7 @@ def answer(ev):
 
 def main():
     try:
-        got = answer(json.load(sys.stdin))
+        got = answer(json.loads(sys.stdin.buffer.read().decode('utf-8', errors='replace')))   # F1
     except Exception:
         return 0
     if got:

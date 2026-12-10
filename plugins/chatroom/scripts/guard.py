@@ -48,7 +48,7 @@ def decide(ev):
 def main():
     sys.stderr.reconfigure(encoding='utf-8')          # Claude Code reads the reason as UTF-8; Windows' default would garble è
     try:
-        why = decide(json.load(sys.stdin))
+        why = decide(json.loads(sys.stdin.buffer.read().decode('utf-8', errors='replace')))   # F1: a path with an accent was read wrong
     except Exception:                                 # a fault here never blocks an agent
         return 0
     if why:

@@ -2862,6 +2862,7 @@
  "kernel.detectors.assigned_idle": "{key} è stato assegnato {minutes} minuti fa e non ha corso: la sua corsa sta davvero andando?",
  "chat.say.lock.busy": "il lock {lock} è tenuto da {owner}",
  "chat.say.lock.free": "il lock {lock} è libero per te",
+ "chat.err.cmd_post.unknown_command": "{word} non è un comando rapido di questa stanza, non è stato scritto nulla. I comandi: {commands}. Per scriverlo come testo, aggiungi qualche parola",
  "chat.err.cmd_heavy.unknown": "heavy: \"{word}\" non è un file né un programma, non è stato accodato nulla. Uso: chat.py heavy -- COMANDO, oppure heavy list | pause ID | resume ID | move ID N",
  "chat.say.cmd_help.no_room": "una pagina con i comandi di questa stanza: chat.py help ARGOMENTO --room CARTELLA --as NOME; tutto quello che fa il plugin: chat.py help features",
  "chat.say.blockers.later": "{id} è tenuto per dopo dal lead: aspetta task open {id}",
