@@ -28,6 +28,7 @@ FEATURES = (
     ('catalog', ('spawn refresh', 'spawn ping', 'spawn blocks', 'spawn caps', 'spawn status', 'spawn context', 'spawn priority'), 'skills/spawn/SKILL.md'),
     ('install', ('doctor', 'manifest', 'recover', 'merge'), 'skills/update/SKILL.md'),
     ('relays', ('serve', 'mcp', 'alerts', 'delivered', 'look', 'go'), 'README.md'),
+    ('watchdog', ('watchdog', 'detach'), 'guides/lead-normal.md'),
 )
 
 

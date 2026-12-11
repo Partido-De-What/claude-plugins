@@ -131,6 +131,27 @@
             "command": "in=$(cat); case \"$in\" in *thumbs*) ;; *) [ ${#in} -le 16000 ] && exit 0;; esac; py=$(command -v python || command -v python3) && printf '%s' \"$in\" | \"$py\" -S -E \"${CLAUDE_PLUGIN_ROOT}/scripts/squeeze.py\""
           }
         ]
+      },
+      {
+        "matcher": "Bash|Read|Edit|Write|Grep|Glob|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "py=$(command -v python || command -v python3) && exec \"$py\" -S -E \"${CLAUDE_PLUGIN_ROOT}/scripts/ctxhook.py\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 20,
+            "command": "py=$(command -v python || command -v python3) && exec \"$py\" -S -E \"${CLAUDE_PLUGIN_ROOT}/scripts/ctxhook.py\""
+          }
+        ]
       }
     ]
   }

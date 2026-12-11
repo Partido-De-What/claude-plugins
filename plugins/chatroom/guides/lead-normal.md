@@ -44,7 +44,9 @@ and one reviewer: propose that. A team of 3 is the default, 5 at most; every age
 8. Relay: `alerts --as LEAD --follow --messages` under Monitor (longest timeout, re-armed when it ends) in Claude Code; in Codex a
    loop of `wait_agent` ~60 s + `alerts --messages`. Without the relay nobody delivers the user's messages.
    In Claude Code run it as a background shell command with `--until-line` (no `--batch`: the room's pace, 3 minutes at the start and 15 after 20 minutes, `config lead_pace=...`; in phase 2 of a research room every 20 minutes (`lead_pace_runs`); the user, a closing, a crash, URGENT and a tag to you that declares a block never wait; each wake ends with a WAKE line to answer from; `--heartbeat N` adds a wake every N seconds on a quiet room; `config lead_info_max=N` wakes you when lines that need no answer have waited N minutes) / the alarm clock `inbox.py --until-tag` (an option of inbox.py, not of `alerts`): no 30-minute cap;
-   the relay exits only for what needs you, and you start it again after handling the lines. A post of yours says when the
+   the relay exits only for what needs you, and you start it again after handling the lines. Your own hooks help: a tool
+   call of yours hears when the relay is off (once in 10 minutes, with the command), and the end of your turn is held once
+   while it is off; `pause` the room when it must stay quiet. A post of yours says when the
    relay is down and prints the exact command. If restarting it at every wake costs you (a long night, many wakes), run
    `alerts --follow --messages --stream` under Monitor instead: it never returns, each block is one notification,
    and only the Monitor's own end every 30 minutes asks for a restart (the tool tells you).
@@ -145,7 +147,13 @@ A silent agent (over twice the heartbeat, not idle): ping it to read and post a 
 wake it only by tagging it. One that waits for nobody, next to a free task, is given the task by the relay after two minutes
 (`task assign`: it accepts or declines, and you are told in the digest); `config idlefree=off` keeps the tasks in your hands.
 Heavy jobs (`chat.py heavy -- <command>`) wait in one queue for the whole machine: `heavy list` shows what runs, who waits
-and the last exits; `heavy pause|resume ID` and `heavy move ID N` change the order. A heavy job of your room that fails
+and the last exits; `heavy pause|resume ID` and `heavy move ID N` change the order. A job that uses only the CPU (tests, a
+build, a compile) goes in its own lane, `heavy --cpu -- <command>`, and never waits behind a GPU job. What a heavy job starts
+and leaves running (a server) stays alive after it, but not after the session: Claude Code ends every process of a
+session when the session falls. A server that must outlive it: `chat.py detach --out LOG -- <command>`. And a watchdog
+outside any session, `chat.py watchdog install` once (a Windows scheduled task every 5 minutes; ask the user first, it is
+a change to their system): an open room whose relay is off and whose chat has stood still for 15 minutes gets a Windows
+notification and a line in ROOM/WATCHDOG.log, once per stop. `watchdog status`, `watchdog remove`. A heavy job of your room that fails
 comes to you as a CHECK, and the WAKE line says what the machine is running.
 An idle agent nobody needs goes after three empty turns (about 30 minutes). For a demo, `config demo=on` keeps the idle
 agents at their desks as long as someone has the viewer open.

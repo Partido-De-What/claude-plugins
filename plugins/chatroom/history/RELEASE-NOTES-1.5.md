@@ -90,3 +90,23 @@ prompts, the MCP texts. The 1.5 functions were in the code but not everywhere a 
   after the restart. The spawn skill tells how to set the council's priority.
 - The MCP research tool describes its campaign action, an agent alone in its room is in a chat with the lead, and a brief
   without permissions no longer signs them by nobody.
+
+## 1.5.2: the upstream room
+
+A room of six agents worked 22 hours on the upstream integration, and I read what went wrong from its own files: 12
+problems, each with its proof and its line of code.
+
+- **The lead's session falls and takes everything with it.** Claude Code ends every process of a session when the session
+  falls: agents, relay, viewer, servers. I found out 75 minutes later. `chat.py watchdog install` now puts a scheduled task
+  outside any session: an open room whose relay is off and whose chat stood still for 15 minutes gets a Windows
+  notification, once per stop. `chat.py detach -- CMD` starts a server that outlives the session.
+- **The relay left off after a wake.** 61 minutes in a day with no relay, 31 at once, because the lead handled a wake and did
+  not start it again. The lead's own tool calls now hear that the relay is off, once in 10 minutes with the command, and the
+  end of its turn is held while the relay of an open room it leads is off. A paused room is left alone.
+- **A relay that died at its start**, reading a cursor written half by the relay before it: the cursor is written whole.
+- **heavy** no longer kills what its job leaves running (a dashboard down 7 minutes), and a job that uses only the CPU has
+  its own lane, `heavy --cpu`, instead of waiting 32 minutes behind a GPU bench.
+- **False CHECKs.** "Does nothing for 63 minutes" on an agent that posted four times, "waits for you" on idles that only
+  named the lead (now said twice at most), "100% without proof" on a task closed with its proof 13 seconds before, "DI
+  NUOVO" with nothing after it, a reply that tagged an agent that had finished its run.
+- A WATCH line that is cut says how to open the whole message, and `post --resend` alone finds a held idle.

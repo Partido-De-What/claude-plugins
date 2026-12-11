@@ -93,6 +93,7 @@ ok('B4 a line for nobody else woke the lead after the cap', 'parser' in out and 
 # B5: WATCH lines cut at a word
 m = {'n': 3, 'from': 'A', 'text': ('word ' * 80) + 'Fableword'}
 w = chat.watch_line(m, set())
+w = w.split(' [read --range')[0]                 # 1.5.2 B11: then the command that opens the whole message
 ok('B5 a long WATCH line ends at a word with an ellipsis', w.endswith('…') and not w.rstrip('…').endswith('wor'), w[-40:])
 
 # B6: a '?' inside a command is no question

@@ -202,6 +202,15 @@ if section('B1c'):     # a task holder held with nothing new for 3 turns: the le
     r = chat.Room(room)
     r.update_roster(lambda ro: ro.update(A='eeee5555eeee', B='ffff6666ffff'))
     r.append('LEAD', 'start'); r.append('A', 'taking T6')
+
+    def quiet(who='A', minutes=60):              # 1.5.2 B5: the empty turns stand for real minutes of silence
+        p = room / 'chat.jsonl'
+        rows = [json.loads(x) for x in p.read_text(encoding='utf-8').splitlines() if x.strip()]
+        for x in rows:
+            if x.get('from') == who:
+                x['ts'] = time.time() - minutes * 60
+        p.write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in rows), encoding='utf-8')
+    quiet()
     with_board(room, [task('T6', 'A')])
     r.set_cursor('A', max(m['n'] for m in r.messages()))
     settings = BASE / 'claude' / 'chatroom' / 'settings.json'
@@ -221,6 +230,7 @@ if section('B1c'):     # a task holder held with nothing new for 3 turns: the le
     hold_turn()
     ok('B1c something for it arrives: nothing to say any more', not idle_checks(), idle_checks())
     r.append('A', 'yes, on T6'); r.set_cursor('A', max(m['n'] for m in r.messages()))
+    quiet()
     for _ in range(3):
         hold_turn()
     again = idle_checks()
@@ -228,6 +238,7 @@ if section('B1c'):     # a task holder held with nothing new for 3 turns: the le
     settings.write_text(json.dumps({'task_idle_turns': 'x', 'task_empty_max': 0}), encoding='utf-8')
     ok('B1c a junk value in the user settings is ignored', chat.settings().get('task_idle_turns') is None and chat.settings().get('task_empty_max') is None, chat.settings())
     r.append('A', 'still on T6'); r.set_cursor('A', max(m['n'] for m in r.messages()))
+    quiet()
     settings.write_text(json.dumps({'task_idle_turns': 1, 'task_empty_max': 2}), encoding='utf-8')
     (room / 'empty_A.txt').write_text('0')
     hold_turn()

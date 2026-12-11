@@ -13,6 +13,9 @@ claude-plugins-dev-tools/paper-contesto-nvidia). One script, four events:
   the summary lost (fewer than 60% of a rule's words in the summary); the lost ones go to ROOM/notes/NAME.lost.md for the
   next SubagentStart, and an event ctx/compact goes to ROOM/events.jsonl (rules kept / total).
 - SessionStart with source "compact" (the lead's own session): read ROOM/LEAD.md first, then the recap.
+- PostToolUse and Stop of the lead's own session (B2 of 1.5.1: a room deaf for 61 minutes in a day, 31 at once, because the
+  lead handled a wake and did not start its relay again): a tool call is told the relay is off, once in 10 minutes, with the
+  command; the end of a turn is held, once, while the relay of an open room it leads is off. A paused room is left alone.
 Rooms that look closed (a transcript written after the last message) are left out; sessions that lead no room are left
 alone. Any fault lets everything through unchanged. Standard library only."""
 import json
@@ -82,6 +85,100 @@ def session_rooms(sid):
 
 def lead_of(room):
     return (jread(room / 'config.json', {}).get('self_names') or ['LEAD'])[0]
+
+
+RELAY_GRACE = 120     # seconds after the relay's own exit (that exit is the wake) before a tool call is told it is off
+WARN_EVERY = 600      # seconds between two such lines for one room
+STOP_WAIT = 8         # seconds the end of a turn waits for a relay that was just started to write its owner file
+
+
+def alive(pid):
+    """True while process pid runs (chat.pid_alive, without importing chat.py: a hook must start fast)"""
+    import os
+    if os.name == 'nt':
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)
+        if not h:
+            return k.GetLastError() == 5
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return not ok or code.value == 259
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def relay_off(room, grace=RELAY_GRACE):
+    """a relay ran for this room and none runs now; within grace of its own exit the lead is taken to be starting it again"""
+    owners = list(room.glob('relay_alerts*.owner'))
+    if not owners or (room / 'paused.json').exists():
+        return False
+    for p in owners:
+        try:
+            if alive(int(read(p).split()[0])):
+                return False
+        except (ValueError, IndexError):
+            pass
+    now = time.time()
+    try:
+        return not any(now - p.stat().st_mtime < grace for p in room.glob('relay_alerts*.exit'))
+    except OSError:
+        return True
+
+
+def relay_cmd(room):
+    chat = Path(__file__).resolve().with_name('chat.py').as_posix()
+    return f'python "{chat}" alerts --room "{room.resolve().as_posix()}" --as {lead_of(room)} --follow --messages --until-line'
+
+
+def on_tool(ev):
+    if ev.get('agent_id'):                            # an agent's own tool call: the relay is the lead's
+        return None
+    sid = str(ev.get('session_id') or '')
+    for room in session_rooms(sid):
+        if not relay_off(room):
+            continue
+        stamp = room / f"relay_warned_{re.sub(r'[^A-Za-z0-9-]', '', sid)[:40]}.txt"
+        try:
+            if time.time() - stamp.stat().st_mtime < WARN_EVERY:
+                continue
+        except OSError:
+            pass
+        try:
+            stamp.write_text(str(int(time.time())), encoding='utf-8')
+        except OSError:
+            pass
+        note(room, {'kind': 'relay', 'what': 'off_told', 'who': lead_of(room)})
+        return {'hookSpecificOutput': {'hookEventName': 'PostToolUse', 'additionalContext':
+                f'[chatroom: the relay of the room {room} is off: nothing brings you the user\'s messages or the tags to you. '
+                f'Start it again now, as a background command: {relay_cmd(room)}]'}}
+    return None
+
+
+def on_stop(ev):
+    if ev.get('stop_hook_active') or ev.get('agent_id'):
+        return None                                   # held once already in this turn: never a loop
+    off = [r for r in session_rooms(str(ev.get('session_id') or '')) if relay_off(r, grace=0)]
+    for _ in range(STOP_WAIT):
+        if not off:
+            return None
+        time.sleep(1)
+        off = [r for r in off if relay_off(r, grace=0)]
+    if not off:
+        return None
+    for r in off:
+        note(r, {'kind': 'relay', 'what': 'stop_held', 'who': lead_of(r)})
+    return {'decision': 'block', 'reason': ' '.join(
+        f'[chatroom: you lead the room {r} and its relay is off: when your turn ends nothing wakes you for the user or the agents. '
+        f'Start it as a background command before you stop: {relay_cmd(r)} . If the room must stay quiet, '
+        f'python "{Path(__file__).resolve().with_name("chat.py").as_posix()}" pause --room "{r.resolve().as_posix()}" --as {lead_of(r)}; '
+        'if it is over, close it.]' for r in off[:2])}
 
 
 def lines(text):
@@ -198,7 +295,7 @@ def on_session(ev):
 
 def answer(ev):
     return {'SubagentStart': on_start, 'PreCompact': on_precompact, 'PostCompact': on_postcompact,
-            'SessionStart': on_session}.get(ev.get('hook_event_name'), lambda e: None)(ev)
+            'SessionStart': on_session, 'PostToolUse': on_tool, 'Stop': on_stop}.get(ev.get('hook_event_name'), lambda e: None)(ev)
 
 
 def main():

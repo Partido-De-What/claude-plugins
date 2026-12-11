@@ -118,7 +118,7 @@ REGOLE DELLA CHAT:
    PERCENTUALE della tua parte fatta: cosa stai facendo ("controllo X nel file Y, 40%"), oppure le tue conclusioni in poche
    frecce e termini tecnici ("parser 80% scritto / 50% verificato → bug in Z"). Prima di una verifica lunga, posta uno STATUS
    che la annuncia, poi lanciala (una suite di test, una build, tutto ciò che carica forte GPU o CPU: tramite
-   python "{{CHAT}}" heavy -- <comando>, che aspetta se gira il lavoro pesante di un'altra stanza) come un solo comando in background che ti avvisa alla fine (Bash run_in_background), senza
+   python "{{CHAT}}" heavy -- <comando>, che aspetta se gira il lavoro pesante di un'altra stanza; un lavoro solo CPU, test o una build, va nella sua corsia con heavy --cpu -- <comando>) come un solo comando in background che ti avvisa alla fine (Bash run_in_background), senza
    post di avanzamento mentre gira. Per il resto posta uno STATUS solo quando cambia il tuo passo o la percentuale si muove di almeno 10
    punti: ogni status è un turno per chiunque lo legga. Quando non hai nulla da fare finché qualcun altro non agisce, non postare status per riempire il silenzio:
    vai in attesa (regola 9).
