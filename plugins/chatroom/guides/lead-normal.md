@@ -156,8 +156,10 @@ a change to their system): an open room whose relay is off and whose chat has st
 notification and a line in ROOM/WATCHDOG.log, once per stop. `watchdog status`, `watchdog remove`. On Windows, stopping a Monitor
 (TaskStop) does not end the processes it started: a launcher that runs for long (one that starts several models) goes in a
 Bash command with `run_in_background`, and what it left running is found and ended with `chat.py procs` (`procs stop --room R`).
-A participant driven by a script from outside the agent system (a model on our own server through OpenCode, written as a
-shell script that posts with `chat.py post`) is added with `chat.py add --participants NAME --external`: no roster, no ping,
+A model on an endpoint of your own (vLLM, llama.cpp, Ollama, any OpenAI-compatible server) works in the room through OpenCode:
+`chat.py endpoint add NAME url=... model=...`, then `chat.py endpoint run AGENT endpoint=NAME dir=WORKTREE --room ROOM "task"` as a
+background command, one worktree and one branch per agent; the whole procedure is `chat.py help endpoint`. Any other participant
+driven by a script from outside the agent system, one that posts with `chat.py post`, is added with `chat.py add --participants NAME --external`: no roster, no ping,
 no GONE for it, its "parto" and "fatto" lines do not count as drift from the board, and the wake line names it apart. The
 script gives it its tasks from the room's file, never from a grep of what `read` prints. A heavy job of your room that fails
 comes to you as a CHECK, and the WAKE line says what the machine is running.

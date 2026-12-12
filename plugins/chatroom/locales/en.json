@@ -2322,6 +2322,7 @@
  "features.install": "the installation: check it, find the update, merge your own copies with the new version; doctor --room DIR says what of a room to start again after a restart",
  "features.relays": "started by the plugin, not typed by hand: the viewer, the MCP server, the relays; look and go are the office life in idle (experimental)",
  "features.watchdog": "outside any session: a watchdog (a scheduled task) that says when an open room stopped with its relay off, and detach, a server that outlives the session that starts it",
+ "features.endpoint": "a participant on any OpenAI-compatible endpoint (vLLM, llama.cpp, Ollama, your own server) through OpenCode, in a git worktree: add the endpoint, run an agent, stop it",
  "spawn.cli.unknown": "--cli: {name} is not a known CLI. Known: {known}",
  "spawn.cli.excluded": "--cli: {name} is left out: {why}",
  "spawn.cli.why.opencode": "it approves by itself every tool you did not deny, and its docs show no way to deny them for one run",

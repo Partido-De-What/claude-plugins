@@ -130,6 +130,10 @@ When the work is a table of experiments rather than one file to improve, the sam
 machines that are never dropped or killed for their time, a branch per experiment, and outcomes decided with their error.
 `chat.py research campaign` alone lists its commands; the lead's guide (`chat.py guide research`) has the procedure.
 
+A model of your own works in any room too: `chat.py endpoint add NAME url=http://host:port/v1 model=MODEL`, then
+`chat.py endpoint run AGENT endpoint=NAME dir=WORKTREE --room ROOM "task"`. Any OpenAI-compatible endpoint (vLLM, llama.cpp,
+Ollama, your own server), run by OpenCode in a git worktree; `chat.py help endpoint` has the whole procedure.
+
 ## Spawn mode: free models in the room
 
 `/spawn` brings models from outside Claude into a room as roles: only free models, from every provider with a free tier

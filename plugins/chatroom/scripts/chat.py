@@ -74,6 +74,8 @@ Commands (the room is --room DIR or the CHATROOM_DIR environment variable):
                                                             (a command that loads the machine, one at a time across rooms;
                                                             --cpu: a job that uses only the CPU, in its own lane)
   chat.py detach [--out LOG] [--cwd DIR] -- COMMAND         (a server that must outlive the session that starts it)
+  chat.py endpoint add|list|remove|check|run|stop ...       (a participant on any OpenAI-compatible endpoint, through OpenCode, in
+                                                            a git worktree: chat.py help endpoint)
   chat.py watchdog install|remove|status|check              (a scheduled task that says when an open room stopped with its
                                                             relay off: the lead's session may have fallen)
 
@@ -5082,7 +5084,7 @@ def room_agents_md(room):
 
 
 HOSTS = ('both', 'mcp', 'shell')
-HELP_TOPICS = ('features', 'shell', 'lock', 'lend', 'pictures', 'files', 'common', 'powershell', 'preview')
+HELP_TOPICS = ('features', 'shell', 'lock', 'lend', 'pictures', 'files', 'common', 'powershell', 'preview', 'endpoint')
 
 
 def host_blocks(text, host='both'):
@@ -7590,7 +7592,7 @@ CLI_COMMANDS = ['init', 'config', 'roster', 'post', 'read', 'wait', 'status', 't
             'serve', 'command', 'alerts', 'rooms', 'add', 'remove', 'task', 'board', 'check', 'notebook', 'mcp',
             'helpers', 'brief', 'prompt', 'research', 'guide', 'retire', 'look', 'go', 'expand', 'spawn', 'delivered', 'doctor',
             'recap', 'cost', 'heavy', 'rotate', 'vision', 'claims', 'lock', 'reopen', 'ack', 'deadline', 'group', 'append',
-            'help', 'lessons', 'preview', 'merge', 'procs', 'pause', 'resume', 'sources', 'close-steps', 'chapter', 'watchdog', 'detach']
+            'help', 'lessons', 'preview', 'merge', 'procs', 'pause', 'resume', 'sources', 'close-steps', 'chapter', 'watchdog', 'detach', 'endpoint']
 
 
 def main():
@@ -7813,6 +7815,9 @@ def _main():
         return cmd_rooms(None, a)
     if a.command == 'help' and not a.room:               # H7, E9: the index, the topics and their pages need no room
         return cmd_help(None, a)
+    if a.command == 'endpoint':                         # a participant on any OpenAI-compatible endpoint: only `run` needs a room
+        import endpoint
+        sys.exit(endpoint.command(a, sys.argv[1:]))
     if a.command in ('watchdog', 'detach'):             # B1: outside any session and any room
         import watchdog
         sys.exit(watchdog.command(a, sys.argv[1:]))

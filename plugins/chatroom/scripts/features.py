@@ -29,6 +29,7 @@ FEATURES = (
     ('install', ('doctor', 'manifest', 'recover', 'merge'), 'skills/update/SKILL.md'),
     ('relays', ('serve', 'mcp', 'alerts', 'delivered', 'look', 'go'), 'README.md'),
     ('watchdog', ('watchdog', 'detach'), 'guides/lead-normal.md'),
+    ('endpoint', ('endpoint',), 'help endpoint'),
 )
 
 

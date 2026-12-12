@@ -131,3 +131,22 @@ ones that belong to the plugin are here, the infrastructure ones are in the repo
   children, said in the room and started again once; long commands go in the background. It has a test with a stand-in OpenCode.
 - The relay that exits at every wake (A1) is the one of 1.5.2: the lead's hooks say it is off and hold the end of its turn,
   but they load only when Claude Code restarts, and that room's lead had not.
+
+## 1.5.4: a model of your own as a participant
+
+The draft I wrote for Qwen on a Blackwell, made general: it knows no machine. `chat.py endpoint add NAME url=http://host:port/v1
+model=MODEL context=200000 output=50000` registers any OpenAI-compatible endpoint (vLLM, llama.cpp, Ollama, LM Studio, a server of
+your own) and checks that it answers. `chat.py endpoint run AGENT endpoint=NAME dir=WORKTREE --room ROOM "task"` puts AGENT in the
+room as an external participant and runs OpenCode on the task in that worktree, posting its starts and ends with the commits.
+It does what the draft learned the hard way:
+
+- the next task is the whole first message of the lead or the user after the previous task, read from the room's file: a status
+  line, a TIMER or the agent's own words are never one, and queued tasks are not lost;
+- an OpenCode that shows no sign of life (its session in OpenCode's db, its output) is ended with everything it started, said in
+  the room, and started again once; a second launch of the same name is refused, so eight agents never start instead of four;
+- the OpenCode config is generated per endpoint and merged on top of yours, with `git push` and `gh` denied; the round's output
+  stays in the room, `ROOM/endpoint/AGENT/`; `chat.py endpoint stop AGENT --room ROOM` ends one with its children on Windows too;
+- `chat.py help endpoint` has the procedure: one worktree and one branch per agent, how to write the task, how to look at them,
+  the traps (a server with prefix caching on mixes sessions, two models on one GPU, a launcher inside a Monitor).
+
+Not done: an endpoint that wants an API key. OpenCode refuses the key settings I tried (it hangs), so no key is sent.

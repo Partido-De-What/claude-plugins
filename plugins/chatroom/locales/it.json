@@ -2322,6 +2322,7 @@
  "features.install": "l'installazione: controllarla, trovare l'aggiornamento, unire le tue copie con la versione nuova; doctor --room DIR dice cosa di una stanza riavviare dopo un riavvio",
  "features.relays": "li avvia il plugin, non si scrivono a mano: il viewer, il server MCP, i relay; look e go sono la vita dell'ufficio a riposo (sperimentale)",
  "features.watchdog": "fuori da ogni sessione: un watchdog (attività pianificata) che dice quando una stanza aperta si è fermata con il relay spento, e detach, un server che sopravvive alla sessione che lo avvia",
+ "features.endpoint": "un partecipante su qualsiasi endpoint compatibile OpenAI (vLLM, llama.cpp, Ollama, un server tuo) tramite OpenCode, in un worktree git: aggiungi l'endpoint, lancia un agente, fermalo",
  "spawn.cli.unknown": "--cli: {name} non è una CLI conosciuta. Conosciute: {known}",
  "spawn.cli.excluded": "--cli: {name} è lasciata fuori: {why}",
  "spawn.cli.why.opencode": "approva da sola ogni strumento che non neghi, e la sua documentazione non mostra come negarli per una sola esecuzione",
