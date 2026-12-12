@@ -93,6 +93,9 @@ ep = endpoint.get('qwen')
 cfg = endpoint.opencode_config('qwen', ep)
 prov = cfg['providers']['qwen']
 ok('the config gives OpenCode the url, the model and its ceilings', prov['settings']['baseURL'] == URL and prov['models']['qwen']['limit'] == {'context': 200000, 'output': 50000}, cfg)
+ok('images in are on by default, 170000 is the default context, image=0 turns them off',
+   prov['models']['qwen']['capabilities']['input'] == ['text', 'image'] and endpoint.add('probe', {'url': URL, 'model': 'm'})[1]['context'] == 170000
+   and endpoint.opencode_config('x', {**ep, 'image': 0})['providers']['x']['models']['qwen']['capabilities']['input'] == ['text'], prov)
 ok('and denies git push and gh', {'git push*', 'gh *'} <= {x['resource'] for x in cfg['permissions'] if x['effect'] == 'deny'})
 
 # the next task

@@ -150,3 +150,9 @@ It does what the draft learned the hard way:
   the traps (a server with prefix caching on mixes sessions, two models on one GPU, a launcher inside a Monitor).
 
 Not done: an endpoint that wants an API key. OpenCode refuses the key settings I tried (it hangs), so no key is sent.
+
+## 1.5.5
+
+`chat.py endpoint add` declares images in by default (`image=0` turns them off) and takes 170000 as the context when none is given.
+I tried it on the real Blackwell: four Qwen in one room, each in its own worktree, each started, ran a shell command, read a file
+and answered, in 17 seconds.

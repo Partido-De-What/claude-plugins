@@ -2,7 +2,7 @@
 by OpenCode in a git worktree, posting its starts and ends in the room. Born as a draft for Qwen on a Blackwell (the room "Cantiere
 Upstream", 11-12 Dec 2026); here it knows nothing of any one machine.
 
-    chat.py endpoint add NAME url=http://host:port/v1 model=MODEL [context=200000] [output=50000]
+    chat.py endpoint add NAME url=http://host:port/v1 model=MODEL [context=170000] [output=50000] [image=1]
     chat.py endpoint list | remove NAME | check NAME | stop AGENT --room ROOM
     chat.py endpoint run AGENT endpoint=NAME dir=WORKTREE --room ROOM [stall=1200] [retry=1] [poll=30] [from=CAPO,...] [rules=FILE] "task"
                                                                     (the task as words, or on stdin)
@@ -31,7 +31,7 @@ import layers
 
 NO_WINDOW = 0x08000000
 NEW_GROUP = 0x00000200
-KEYS = ('url', 'model', 'context', 'output')
+KEYS = ('url', 'model', 'context', 'output', 'image')
 OPTIONS = KEYS + ('endpoint', 'dir', 'stall', 'retry', 'poll', 'from', 'rules')
 RULES = {
     'en': ("You work in the folder {dir} (a git worktree). Rules: one local commit per piece, a clear message; never git push, never touch "
@@ -78,11 +78,12 @@ def add(name, kv):
     name = clean_name(name)
     unknown = sorted(set(kv) - set(KEYS))
     if unknown or not kv.get('url') or not kv.get('model'):
-        raise ValueError('chat.py endpoint add NAME url=http://host:port/v1 model=MODEL [context=200000] [output=50000]'
+        raise ValueError('chat.py endpoint add NAME url=http://host:port/v1 model=MODEL [context=170000] [output=50000] [image=1]'
                          + (f' (unknown: {", ".join(unknown)})' if unknown else ''))
     if not re.match(r'https?://', kv['url']):
         raise ValueError(f'url {kv["url"]!r} must start with http:// or https://')
-    ep = {'url': kv['url'].rstrip('/'), 'model': kv['model'], 'context': int(kv.get('context') or 200000), 'output': int(kv.get('output') or 50000)}
+    ep = {'url': kv['url'].rstrip('/'), 'model': kv['model'], 'context': int(kv.get('context') or 170000), 'output': int(kv.get('output') or 50000),
+          'image': int(kv.get('image') or 1)}   # images in: on, image=0 turns it off
     d = load()
     d[name] = ep
     save(d)
@@ -124,7 +125,7 @@ def opencode_config(name, ep):
             'providers': {name: {'name': name, 'package': '@opencode/ai/providers/openai-compatible',
                                  'settings': {'baseURL': ep['url'], 'headerTimeout': 900000, 'chunkTimeout': False},
                                  'models': {ep['model']: {'name': ep['model'], 'modelID': ep['model'],
-                                                          'capabilities': {'tools': True, 'input': ['text'], 'output': ['text'], 'reasoning': {'supported': True}},
+                                                          'capabilities': {'tools': True, 'input': ['text', 'image'] if ep.get('image', 1) else ['text'], 'output': ['text'], 'reasoning': {'supported': True}},
                                                           'compatibility': {'reasoningField': 'reasoning_content'},
                                                           'limit': {'context': ep['context'], 'output': ep['output']}}}}},
             'permissions': [{'action': 'shell', 'resource': 'git push*', 'effect': 'deny'}, {'action': 'shell', 'resource': 'gh *', 'effect': 'deny'}]}
