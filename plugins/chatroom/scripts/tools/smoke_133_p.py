@@ -122,10 +122,10 @@ proj.mkdir(parents=True)
 (room / 'sessions.json').write_text(json.dumps({'sid-lead-1': 'LEAD'}), encoding='utf-8')
 (proj / 'sid-lead-1.jsonl').write_text(json.dumps({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'WATCH #9 MSG A: @LEAD the run on the GPU ended'}]}}) + '\n', encoding='utf-8')
 chat.relay_handover(r, 'LEAD', 9, ['WATCH #9 MSG A: @LEAD the run on the GPU ended'])
-rec = json.loads((room / 'relay_sent_LEAD.json').read_text(encoding='utf-8'))
-rec['ts'] = time.time() - 400
-(room / 'relay_sent_LEAD.json').write_text(json.dumps(rec), encoding='utf-8')
-ok('double wake: seen in the transcript, not handed again', chat.relay_redeliver(r, 'LEAD') == '' and not (room / 'relay_sent_LEAD.json').exists())
+ok('double wake: seen in the transcript, the hand-over keeps nothing for a retry (1.5.3 A2)', not (room / 'relay_sent_LEAD.json').exists())
+(room / 'relay_sent_LEAD.json').write_text(json.dumps({'upto': 9, 'first': time.time() - 400, 'ts': time.time() - 400, 'tries': 0,
+                                                       'lines': ['WATCH #9 MSG A: @LEAD the run on the GPU ended']}), encoding='utf-8')
+ok('double wake: a record kept before is dropped when the lines are in the transcript', chat.relay_redeliver(r, 'LEAD') == '' and not (room / 'relay_sent_LEAD.json').exists())
 chat.relay_handover(r, 'LEAD', 10, ['WATCH #10 MSG B: @LEAD something never read'])
 rec = json.loads((room / 'relay_sent_LEAD.json').read_text(encoding='utf-8'))
 rec['ts'] = time.time() - 400

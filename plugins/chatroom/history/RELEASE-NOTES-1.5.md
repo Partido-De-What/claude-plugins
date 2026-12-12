@@ -110,3 +110,24 @@ problems, each with its proof and its line of code.
   named the lead (now said twice at most), "100% without proof" on a task closed with its proof 13 seconds before, "DI
   NUOVO" with nothing after it, a reply that tagged an agent that had finished its run.
 - A WATCH line that is cut says how to open the whole message, and `post --resend` alone finds a held idle.
+
+## 1.5.3: the second report of the upstream room
+
+The same room worked another night, this time with four Qwen on our own server as participants. Its lead wrote 29 items; the
+ones that belong to the plugin are here, the infrastructure ones are in the report.
+
+- **A participant driven by a script.** `chat.py add --participants QWEN1 --external` (or `config external=QWEN1,QWEN2`): no
+  roster, no ping, no GONE for it, its "parto" and "fatto" lines no longer make "97 messages since the board changed", and the
+  status and the wake line name it apart.
+- **"DI NUOVO" for what the lead had read.** The lead often reads the chat file itself, so the relay handed it again, after
+  its pace, a message it already knew. The relay now looks for the text of each message in the lead's own transcript (not only
+  the relay's own line, and further back) and hands over nothing it finds there.
+- **A thanks wakes nobody.** "@ODY ricevuto, grazie" to an agent that ended its run raised GONE and a "resume it" CHECK; a
+  thanks that asks nothing no longer does.
+- **A flag is no setting.** `add --external` wrote `external: "False"` into the room's config through the loop that reads the look
+  options; flags are skipped there now.
+- **The Qwen draft** (`bozze/qwen-room-agent`, not part of the plugin): the next task is the whole first message of the lead
+  after the previous task, not the last line that cites the name; an OpenCode that stops giving signs of life is ended with its
+  children, said in the room and started again once; long commands go in the background. It has a test with a stand-in OpenCode.
+- The relay that exits at every wake (A1) is the one of 1.5.2: the lead's hooks say it is off and hold the end of its turn,
+  but they load only when Claude Code restarts, and that room's lead had not.

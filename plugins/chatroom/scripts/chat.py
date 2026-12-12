@@ -190,7 +190,7 @@ sys.stderr.reconfigure(encoding='utf-8')            # sys.exit messages go to st
 
 PALETTE = ['#1fa855', '#027eb5', '#d9730d', '#8e44ad', '#c0392b', '#16a085', '#b7950b', '#6c5ce7', '#e84393', '#0984e3']
 LOOK_KEYS = {'title': str, 'subtitle': str, 'icon': str, 'accent': str, 'theme': str, 'wallpaper': str, 'lang': str,
-             'heartbeat': int, 'lead_pace': int, 'lead_pace_runs': int, 'topic_profile': str, 'lead_pace_start': int, 'lead_warmup': int, 'lead_info_max': int, 'resident': str, 'long_wait_hours': int, 'user_name': str, 'topic': str, 'budget_calls': int, 'closing_gate': int, 'compress': int, 'guard': str,
+             'heartbeat': int, 'lead_pace': int, 'lead_pace_runs': int, 'topic_profile': str, 'lead_pace_start': int, 'lead_warmup': int, 'lead_info_max': int, 'resident': str, 'external': str, 'long_wait_hours': int, 'user_name': str, 'topic': str, 'budget_calls': int, 'closing_gate': int, 'compress': int, 'guard': str,
              'cache_ttl': str, 'thumbs': int, 'vision': int, 'idlefree': str, 'demo': str, 'rtk': str,
              'spawn_budget': int, 'spawn_context': str}
 CHOICES = {'theme': ('auto', 'light', 'dark'), 'wallpaper': ('dots', 'plain', 'grid'), 'lang': ('en', 'it'), 'guard': ('on', 'off'), 'cache_ttl': ('5m', '1h'), 'idlefree': ('on', 'off'),
@@ -611,6 +611,21 @@ def last_activity(room, k, items):
     return ts
 
 
+def external_of(config):
+    """A4, A5: the participants driven by a script from outside the agent system (a model on our own server through OpenCode):
+    no roster, no hold, no ping. config `external=A,B`, or chat.py add --external"""
+    return {x.strip() for x in str((config or {}).get('external') or '').split(',') if x.strip()}
+
+
+ACK_TO = r'(?:ricevut[oa]|ok(?:ay)?|grazie|thanks?|received|got it|capito|visto|noted|preso)\b'
+
+
+def ack_to(text, k):
+    """A3: the message thanks or acknowledges k by name ("@ODY ricevuto #2289, grazie") and asks it nothing: one that ended its
+    run needs no waking for it"""
+    return bool(re.search(rf'@{re.escape(k)}\b[\s,:]*(?:#\d+[\s,:]*)?{ACK_TO}', text or '', re.I)) and not asks(text)
+
+
 def waits_on_lead(text, leads):
     """B6: an idle waits for the lead when it tags it or says it waits for it ("aspetto il via del LEAD"); "a chiamata (LEAD #1930)" or
     "aspetto il banco di ODY ... quando lo decide il LEAD" only name it: 29 wakes in a day said "they wait for you" of those"""
@@ -742,6 +757,8 @@ def gone_numbers(room):
 def turn_state(room, items, k, gone, roster):
     """closed (it left and nothing of it since), held (its run ended and the hold keeps it), waiting, stopped (its run ended, no hold) or
     working: what `status` shows and the WAKE line counts"""
+    if k in external_of(room.config()):
+        return 'external'                                # A5: a script drives it: no run to end, no hold, no ping
     ended = agent_ended(roster.get(k))
     import hold
     if k in gone and not any(m['from'] == k and m['n'] > gone[k] for m in items) and not used_tools_since_gone(room, k) and not hold.device_hold(room, k):
@@ -800,10 +817,12 @@ def wake_summary(room):
     idle = [k for k in people if room.idle_entry(k, items)]
     gone, roster = gone_numbers(room), room.roster()
     away = [k for k in people if k not in idle and turn_state(room, items, k, gone, roster) in ('closed', 'stopped')]   # their run ended: not at work
+    scripted = [k for k in people if k in external_of(c) and k not in idle]
     waits = [f'{k} #{n} ({int(mins)} min)' for k, n, mins, _ in waits_for_lead(room, items)]
     count = lambda s: sum(t['state'] == s for t in b['tasks'])
     return say('chat.say.cmd_alerts.wake_summary', open=count('open'), taken=count('taken'), done=count('done'),
-               waits=', '.join(waits) or '-', idle=', '.join(idle) or '-', working=len(people) - len(idle) - len(away))         + (say('chat.say.cmd_alerts.wake_away', names=', '.join(away)) if away else '') \
+               waits=', '.join(waits) or '-', idle=', '.join(idle) or '-', working=len(people) - len(idle) - len(away) - len(scripted))         + (say('chat.say.cmd_alerts.wake_away', names=', '.join(away)) if away else '') \
+        + (say('chat.say.cmd_alerts.wake_external', names=', '.join(scripted)) if scripted else '') \
         + (' ' + say('chat.say.cmd_alerts.paused_since', since=time.strftime('%H:%M', time.localtime(float(pause_info(room).get('ts', 0))))) if is_paused(room) else '') \
         + heavy_line()
 
@@ -1044,7 +1063,7 @@ def warn_gone(room, author, n, text, items=None):
     idle, a finding or a --no-ping post, which never reach print_alert)"""
     items = room.messages() if items is None else items
     for k, aid in room.roster().items():
-        if k != author and tags(text, k) and gone_agent(room, k, items):
+        if k != author and tags(text, k) and gone_agent(room, k, items) and not ack_to(text, k):
             print(say('chat.say.print_alert.gone_tagged', k=k, n=n, aid=aid))
 
 
@@ -1097,7 +1116,7 @@ def clean_look(key, value):
         raise ValueError(say('chat.err.clean_look.unknown_setting', v1=repr(key)))
     value = LOOK_KEYS[key](value)
     if isinstance(value, str):
-        value = value.strip()[:200 if key in ('title', 'subtitle', 'topic', 'resident') else 40]
+        value = value.strip()[:200 if key in ('title', 'subtitle', 'topic', 'resident', 'external') else 40]
     if key in CHOICES and value not in CHOICES[key]:
         raise ValueError(say('chat.err.clean_look.must_be_one_of', key=key, CHOICES=CHOICES[key]))
     if key == 'accent' and not COLOR.match(value):
@@ -1923,7 +1942,7 @@ def cmd_init(room, a):
     use(getattr(a, 'lang', None))              # the room's language, from its first check
     for key in LOOK_KEYS:
         value = getattr(a, key, None)
-        if value is not None:
+        if value is not None and not isinstance(value, bool):   # a flag of the same name (add --external) is no setting
             config[key] = clean_look(key, value)
     for text in a.profile or []:
         name, profile = parse_profile(text)
@@ -1953,7 +1972,7 @@ def cmd_config(room, a):
         settings[key.strip()] = value
     for key in LOOK_KEYS:
         value = getattr(a, key, None)
-        if value is not None:
+        if value is not None and not isinstance(value, bool):
             settings[key] = value
     profiles = dict(parse_profile(text) for text in a.profile or [])
     print(json.dumps(room.update_config(settings, profiles), indent=2, ensure_ascii=False))
@@ -4122,11 +4141,11 @@ def failures(room, now=None):
             out.append((f"claim:{m['from']}:{m['n']}", say('chat.check.says_without_evidence_which', from_=m['from'], n=m['n'])))
         if m.get('after_read') and not research_room and brief(room).get('mode') != 'deliveries' and any_plan:   # C5: no PLAN ever: nothing to echo, a room of deliveries
             out.append((f"echo:{m['from']}", say('chat.check.wrote_its_first_position', from_=m['from'], n=m['n'])))
-    real_since = 0
+    real_since, scripted = 0, external_of(config)
     for m in items:
         if m.get('kind') == 'board':
             real_since = 0
-        elif not m.get('kind') and m['from'] not in users:
+        elif not m.get('kind') and m['from'] not in users and m['from'] not in scripted:   # A4: their "parto" and "fatto" lines never touch the board
             real_since += 1
     used_board = board['tasks'] or board['facts'] or board['decisions']       # a room that never used the board is not drifting from it
     if used_board and real_since >= max(DRIFT_MESSAGES, 6 * len(people)) and not research_room:   # there the kernel holds the plan
@@ -4205,7 +4224,8 @@ def failures(room, now=None):
         for k in active:                              # a tag or a task for one that ended: it is not read until the lead resumes it
             if gone_agent(room, k, items):
                 first = next((m['n'] for m in items if m['n'] > max((x['n'] for x in items if x['from'] == k), default=0)
-                              and m['from'] != k and m.get('kind') != 'board' and tags(m.get('text', ''), k)), None)
+                              and m['from'] != k and m.get('kind') != 'board' and tags(m.get('text', ''), k)
+                              and not ack_to(m.get('text', ''), k)), None)
                 if first:
                     out.append((f'gonetag:{k}:{first}', say('chat.check.gone_tagged', k=k, n=first, aid=room.roster().get(k, '-'))))
         stays, gone = settings()['task_idle_turns'] or TASK_IDLE_TURNS, read_json(room.dir / 'gone.json', {})
@@ -4977,6 +4997,8 @@ def cmd_add(room, a):
             if n not in config.setdefault('participants', []):
                 config['participants'].append(n)
         config['left'] = [n for n in config.get('left', []) if n not in names]
+        if getattr(a, 'external', False):               # A5: driven by a script outside the agent system
+            config['external'] = ','.join(sorted(external_of(config) | set(names)))[:200]
         for name, profile in profiles:
             config.setdefault('profiles', {}).setdefault(name, {}).update(profile)
         if a.name and a.name not in config.setdefault('self_names', []):
@@ -5503,16 +5525,20 @@ REDELIVER_MIN = 5                                 # minutes without a command of
 REDELIVER_MAX = 2
 
 
+SEEN_TAIL = 6 * 1024 * 1024                      # bytes of the lead's transcript looked at for what it has already read
+
+
 def relay_handover(room, lead, upto, lines):
     """the relay has put its lines in front of the lead: only now they count as delivered (they were marked when queued, and a
     relay that died with them queued lost them), and the lead has REDELIVER_MIN minutes to show a command. Lines its hook
     or its monitor already showed it (delivered before the hand-over) are in its context: never handed again (D7)"""
-    if room.delivered(lead) >= upto or not lines:      # B9: an empty hand-over was given again as "DI NUOVO" with nothing after it
+    seen = bool(lines) and room.delivered(lead) < upto and lead_saw(room, lead, lines, every=True)   # A2: the lead read these messages itself, from the file
+    if room.delivered(lead) >= upto or not lines or seen:   # B9: an empty hand-over was given again as "DI NUOVO" with nothing after it
         (room.dir / f'relay_sent_{lead}.json').unlink(missing_ok=True)
-        if not lines:
+        if not lines or seen:
             from inbox import mark_delivered
             mark_delivered(room.dir, lead, upto)
-        return note_event(room, 'relay', 'wake', lead, detail=f'upto #{upto}, {len(lines)} lines' + (', already shown' if lines else ''))
+        return note_event(room, 'relay', 'wake', lead, detail=f'upto #{upto}, {len(lines)} lines' + (', already shown' if lines else '') + (', in its transcript' if seen else ''))
     write_atomic(room.dir / f'relay_sent_{lead}.json', json.dumps({'upto': upto, 'first': time.time(), 'ts': time.time(), 'tries': 0,
                                                                   'lines': lines}, ensure_ascii=False))
     from inbox import mark_delivered
@@ -5520,8 +5546,9 @@ def relay_handover(room, lead, upto, lines):
     note_event(room, 'relay', 'wake', lead, detail=f'upto #{upto}, {len(lines)} lines')
 
 
-def lead_saw(room, lead, lines, tail=524288):
-    """one of these relay lines is in the lead's own transcript (the relay's output read with Read, a notification): it has them"""
+def lead_saw(room, lead, lines, tail=SEEN_TAIL, every=False):
+    """the lead has these relay lines: one of them is in its own transcript (the relay's output read with Read, a notification), or,
+    with the text of every message they carry (A2: the lead read the file itself, which shows the message without the WATCH prefix)"""
     import cost
     sid = next((s for s, n in read_json(room.dir / 'sessions.json', {}).items() if n == lead), None)
     p = cost.transcript_of(session_id=sid) if sid else None
@@ -5533,8 +5560,14 @@ def lead_saw(room, lead, lines, tail=524288):
             text = f.read().decode('utf-8', 'replace')
     except OSError:
         return False
-    frags = [json.dumps(' '.join(x.split())[:48], ensure_ascii=False)[1:-1] for x in lines if len(x) >= 16]   # B3: the transcript is raw UTF-8: "è" escaped as è never matched, 9 lines came twice
-    return any(fr in text for fr in frags)
+    text = re.sub(r'\s+', ' ', re.sub(r'(?:\\r)?\\n|\\t', ' ', text))   # a message read with its line breaks is one line of words, as the relay shows it
+    flat = [' '.join(x.split()) for x in lines]
+    frags = [json.dumps(x[:48], ensure_ascii=False)[1:-1] for x in flat if len(x) >= 16]   # B3: the transcript is raw UTF-8: "è" escaped as è never matched, 9 lines came twice
+    bodies = [re.sub(r'^WATCH #\d+ .{0,60}?\S+: ', '', x)[:40] for x in flat if x.startswith('WATCH #')]
+    bodies = [json.dumps(b, ensure_ascii=False)[1:-1] for b in bodies if len(b) >= 24]
+    if every:
+        return bool(bodies) and len(bodies) == sum(x.startswith('WATCH #') for x in flat) and all(b in text for b in bodies)
+    return any(fr in text for fr in frags) or (bool(bodies) and all(b in text for b in bodies))
 
 
 def relay_redeliver(room, lead):
@@ -7710,7 +7743,7 @@ def _main():
     p.add_argument('--until-cmd', dest='until_cmd', help='wait: also end when this shell command exits 0 (checked every 10 s): a run that finished, a device back on power, a process that ended')
     p.add_argument('--until-path', dest='until_path', help='wait: also end when this file appears or changes (the material you wait for)')
     p.add_argument('--stream', action='store_true', help='alerts --follow: never return; what needs the lead comes in one block every --batch s (default 20), the rest as a digest with it (run it under Monitor)')
-    p.add_argument('--external', action='store_true', help='post --idle: you wait for something outside the room (a run, a download), so "everyone is idle" is no stall')
+    p.add_argument('--external', action='store_true', help='post --idle: you wait for something outside the room (a run, a download), so "everyone is idle" is no stall; add: the new participants are driven by a script from outside the agent system (no roster, no ping, left out of the drift check)')
     p.add_argument('--after', help='research queue: start the run only after this one (att-N) is recorded')
     p.add_argument('--for', dest='for_room', help='research hold: the GPU window is for this other room (its title or folder)')
     p.add_argument('--final-dry', dest='final_dry', help='research init/amend: a dry run of the final evaluator, run at the seal: it loads the held-out data and its references, measures nothing, exits 0')
